@@ -6,6 +6,8 @@ on:
       - "fulfillment/seed-private-assets.mjs"
       - "fulfillment/audit-private-audio.mjs"
       - "fulfillment/network-paypal-plans.mjs"
+      - "fulfillment/paypal-webhook-provision.mjs"
+      - "tests/paypal-webhook-provision.test.mjs"
       - "fulfillment/network-paypal-broker.mjs"
       - "tests/network-paypal-plans.test.mjs"
       - "scripts/read-network-plan-mappings.py"
@@ -23,6 +25,8 @@ on:
       - "fulfillment/seed-private-assets.mjs"
       - "fulfillment/audit-private-audio.mjs"
       - "fulfillment/network-paypal-plans.mjs"
+      - "fulfillment/paypal-webhook-provision.mjs"
+      - "tests/paypal-webhook-provision.test.mjs"
       - "fulfillment/network-paypal-broker.mjs"
       - "tests/network-paypal-plans.test.mjs"
       - "scripts/read-network-plan-mappings.py"
@@ -69,6 +73,13 @@ jobs:
       - name: Preflight active founding beta without modifying it
         run: |
           curl --fail --silent --show-error https://brua1-music-network.a1productions0527.workers.dev/health | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["databaseReady"] and x["brokerConnected"] and x["memberApiEnabled"] and x["publicBetaEnabled"] and not x["billingEnabled"]'
+      - name: Verify exact existing membership plan mappings before deploying
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+        run: |
+          umask 077
+          python3 scripts/read-network-plan-mappings.py > "$RUNNER_TEMP/network-plan-mappings.json"
       - name: Resolve exact production D1 and generate locked storage bindings
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -152,10 +163,9 @@ jobs:
           PY
           # Routine deploys must never repeat historical provider provisioning.
           # Existing encrypted merchant/webhook credentials and assets stay intact.
-          # Retrieve existing D1 plan mappings with SELECT only.
-          python3 scripts/read-network-plan-mappings.py > "$RUNNER_TEMP/network-plan-mappings.json"
+          # Reuse the exact D1 mappings verified before deployment; SELECT only.
           AUDIT="$(curl --silent --show-error --fail-with-body --max-time 45 -X POST -H "Authorization: Bearer $PROBE_TOKEN" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/network-plan-mappings.json" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/audit-active-network-plans")"
-          AUDIT="$AUDIT" python3 -c 'import json,os; x=json.loads(os.environ["AUDIT"]); assert x.get("verified") is True and x.get("enrollmentEnabled") is False and x.get("chargesCreated") is False; p=x["plans"]; assert len(p)==2 and all(y["status"]=="ACTIVE" for y in p); assert {y["key"]:y["amount"] for y in p}=={"monthly":"4.99","annual":"49.99"}; print("VERIFIED: existing active PayPal plans match locked membership mappings; no charge or plan creation. Tax fields reported, not approved:", [(y["key"],y["taxPercentage"],y["taxInclusive"]) for y in p])'
+          AUDIT="$AUDIT" python3 -c 'import json,os; x=json.loads(os.environ["AUDIT"]); assert x.get("verified") is True and x.get("enrollmentEnabled") is False and x.get("chargesCreated") is False; w=x["webhook"]; assert w["verified"] is True and w["commerceEventsPreserved"] is True and w["webhookChanged"] is False; print("Subscription webhook events still missing:", w["missingSubscriptionEvents"]); p=x["plans"]; assert len(p)==2 and all(y["status"]=="ACTIVE" for y in p); assert {y["key"]:y["amount"] for y in p}=={"monthly":"4.99","annual":"49.99"}; print("VERIFIED: existing active PayPal plans match locked membership mappings; no charge or plan creation. Tax fields reported, not approved:", [(y["key"],y["taxPercentage"],y["taxInclusive"]) for y in p])'
           rm -f "$RUNNER_TEMP/network-plan-mappings.json"
 
       - name: Confirm founding beta still operational and billing remains disabled
