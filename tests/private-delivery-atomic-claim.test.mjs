@@ -71,3 +71,37 @@ for(const [label,change] of [
   }finally{f.db.close();}
  });
 }
+
+test("same token returns the exact WAV three times and denies a fourth download",async()=>{
+ const f=fixture();try{
+ for(let i=0;i<3;i++){
+  const r=await streamLicensedAudio({env:f.env,config,request:f.request()});
+  assert.equal(r.status,200);
+  assert.equal(r.headers.get("Content-Type"),"audio/wav");
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()),f.wav);
+ }
+ const denied=await streamLicensedAudio({env:f.env,config,request:f.request()});
+ assert.equal(denied.status,403);assert.equal(f.count(),3);assert.equal(f.reads(),3);
+ }finally{f.db.close();}
+});
+test("expired token cannot read audio",async()=>{
+ const f=fixture("UPDATE commerce_download_grants SET expires_at_epoch=1");try{
+ const r=await streamLicensedAudio({env:f.env,config,request:f.request()});
+ assert.equal(r.status,403);assert.equal(f.count(),0);assert.equal(f.reads(),0);
+ }finally{f.db.close();}
+});
+test("concurrent requests cannot exceed the three-download allowance",async()=>{
+ const f=fixture();try{
+ const results=await Promise.all(Array.from({length:8},()=>streamLicensedAudio({env:f.env,config,request:f.request()})));
+ assert.equal(results.filter(r=>r.status===200).length,3);
+ assert.equal(results.filter(r=>r.status===403).length,5);
+ for(const r of results.filter(r=>r.status===200))assert.deepEqual(Buffer.from(await r.arrayBuffer()),f.wav);
+ assert.equal(f.count(),3);
+ }finally{f.db.close();}
+});
+test("Basic tier cannot download a WAV",async()=>{
+ const f=fixture("UPDATE commerce_orders SET license_tier='basic'; UPDATE commerce_licenses SET tier='basic'");try{
+ const r=await streamLicensedAudio({env:f.env,config,request:f.request()});
+ assert.equal(r.status,403);assert.equal(f.count(),0);assert.equal(f.reads(),0);
+ }finally{f.db.close();}
+});
