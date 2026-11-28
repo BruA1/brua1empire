@@ -1,5 +1,5 @@
 import {networkProviderOperation} from "../../fulfillment/network-paypal-broker.mjs";
-import {provisionNetworkPlans} from "../../fulfillment/network-paypal-plans.mjs";
+import {provisionNetworkPlans,auditActiveNetworkPlans} from "../../fulfillment/network-paypal-plans.mjs";
 import {auditPrivateAudio} from "../../fulfillment/audit-private-audio.mjs";
 import {verifyLiveMerchant} from "../../fulfillment/paypal-merchant-probe.mjs";
 import {seedPrivateAssets} from "../../fulfillment/seed-private-assets.mjs";
@@ -133,6 +133,18 @@ export default {
       if(request.headers.get("X-Network-Broker-Probe")==="readiness")return respond(200,{authenticated:true,billingEnabled:env.NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED==="true"});
       if(env.NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED!=="true")return respond(503,{error:"Billing closed"});
       try{const body=await request.text();if(body.length>4096)throw Error("Invalid input");const x=JSON.parse(body);return respond(200,await networkProviderOperation(env,x.action,x));}catch{return respond(502,{error:"Provider operation unavailable"});}
+    }
+    // Explicit operator readback, never creates or activates plans.
+    if(url.pathname==="/internal/audit-active-network-plans"){
+      if(request.method!=="POST")return respond(405,{verified:false});
+      const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
+      if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
+      if(env.LICENSE_ISSUANCE_ENABLED!=="false"||env.REAL_AUDIO_DELIVERY_ENABLED!=="false")return respond(503,{verified:false,code:"PRELAUNCH_GATE_NOT_LOCKED"});
+      try{
+        const body=await request.text();
+        if(body.length>2048)throw Error("Input too large");
+        return respond(200,await auditActiveNetworkPlans(env,JSON.parse(body)));
+      }catch{return respond(502,{verified:false,code:"ACTIVE_PLAN_AUDIT_FAILED"});}
     }
     if(url.pathname==="/internal/provision-network-plans"){
       if(request.method!=="POST")return respond(405,{verified:false});

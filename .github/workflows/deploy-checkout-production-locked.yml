@@ -8,6 +8,7 @@ on:
       - "fulfillment/network-paypal-plans.mjs"
       - "fulfillment/network-paypal-broker.mjs"
       - "tests/network-paypal-plans.test.mjs"
+      - "scripts/read-network-plan-mappings.py"
       - "fulfillment/private-master-key-digests.json"
       - "fulfillment/production-paypal-client.mjs"
       - "fulfillment/production-checkout-service.mjs"
@@ -24,6 +25,7 @@ on:
       - "fulfillment/network-paypal-plans.mjs"
       - "fulfillment/network-paypal-broker.mjs"
       - "tests/network-paypal-plans.test.mjs"
+      - "scripts/read-network-plan-mappings.py"
       - "fulfillment/private-master-key-digests.json"
       - "fulfillment/production-paypal-client.mjs"
       - "fulfillment/production-checkout-service.mjs"
@@ -64,6 +66,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Preflight active founding beta without modifying it
+        run: |
+          curl --fail --silent --show-error https://brua1-music-network.a1productions0527.workers.dev/health | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["databaseReady"] and x["brokerConnected"] and x["memberApiEnabled"] and x["publicBetaEnabled"] and not x["billingEnabled"]'
       - name: Resolve exact production D1 and generate locked storage bindings
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -88,6 +93,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
         run: |
           set -euo pipefail
           # The two existing Cloudflare PAYPAL_* secrets remain encrypted.
@@ -144,23 +150,14 @@ jobs:
               print("BruA1 PayPal LIVE OAuth: NOT VERIFIED (INVALID_RESULT)")
               sys.exit(1)
           PY
-          # Resolve the 72 approved-candidate key digests inside private R2.
-          ASSET_RESULT="$(curl --silent --show-error --max-time 60 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/seed-private-assets")"
-          ASSET_RESULT="$ASSET_RESULT" python3 -c 'import os,json; x=json.loads(os.environ["ASSET_RESULT"]); assert x.get("verified") is True and x.get("assets")==72 and x.get("tracks")==36 and x.get("paymentsEnabled") is False and x.get("deliveryEnabled") is False; print("VERIFIED: 36 MP3 + 36 WAV private asset mappings installed in production D1; no sales or downloads activated.")'
-          AUDIO_AUDIT="$(curl --silent --show-error --max-time 90 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/audit-private-audio")"
-          AUDIO_AUDIT="$AUDIO_AUDIT" python3 -c 'import os,json; x=json.loads(os.environ["AUDIO_AUDIT"]); assert x.get("verified") is True and x.get("mp3")==36 and x.get("wav")==36 and x.get("paymentsEnabled") is False; print("VERIFIED: actual private R2 mapped object sizes and audio format headers passed for 72 files. No audio released.")'
-          # Register only this app's payment notification subscription, then read it back.
-          WEBHOOK_RESULT="$(curl --silent --show-error --max-time 30 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/provision-paypal-webhook")"
-          WEBHOOK_ID="$(WEBHOOK_RESULT="$WEBHOOK_RESULT" python3 -c 'import json,os,re; x=json.loads(os.environ["WEBHOOK_RESULT"]); assert x.get("verified") is True and x.get("registeredEvents")==4 and x.get("paymentsEnabled") is False; i=x["webhookId"]; assert re.fullmatch("[A-Z0-9]{8,50}",i); print(i)')"
-          echo "::add-mask::$WEBHOOK_ID"
-          printf '%s' "$WEBHOOK_ID" | npx --yes wrangler@4 secret put PAYPAL_WEBHOOK_ID --config workers/brua1-checkout-production/wrangler.bound.toml >/dev/null
-          echo "VERIFIED: PayPal LIVE webhook subscription registered and read back; four event types, no charges."
-          # Create an unapproved verification order and verify PayPal's default payee.
-          MERCHANT_RESULT="$(curl --silent --show-error --max-time 40 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/verify-live-merchant")"
-          MERCHANT_ID="$(MERCHANT_RESULT="$MERCHANT_RESULT" python3 -c 'import json,os,re; x=json.loads(os.environ["MERCHANT_RESULT"]); assert x.get("verified") is True and x.get("orderCreated") is True and x.get("paymentCaptured") is False and x.get("paymentsEnabled") is False; i=x["merchantId"]; assert re.fullmatch("[2-9A-HJ-NP-Z]{13}",i); print(i)')"
-          echo "::add-mask::$MERCHANT_ID"
-          printf '%s' "$MERCHANT_ID" | npx --yes wrangler@4 secret put PAYPAL_MERCHANT_ID --config workers/brua1-checkout-production/wrangler.bound.toml >/dev/null
-          echo "VERIFIED: PayPal default Live merchant matches owner screenshot; ID configured as encrypted Worker secret. No payment captured."
-          # Define both recurring plans in PayPal LIVE, with CREATED status: cannot enroll.
-          NETWORK_RESULT="$(curl --silent --show-error --max-time 90 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/provision-network-plans")"
-          NETWORK_RESULT="$NETWORK_RESULT" python3 -c 'import os,json; x=json.loads(os.environ["NETWORK_RESULT"]); assert x.get("verified") is True, x.get("code","UNKNOWN"); assert x.get("enrollmentEnabled") is False and x.get("chargesCreated") is False; assert len(x["plans"])==2 and all(p["status"] in ["CREATED","INACTIVE"] for p in x["plans"]); assert {p["key"]:p["amount"] for p in x["plans"]}=={"monthly":"4.99","annual":"49.99"}; print("VERIFIED: PayPal LIVE Music Network monthly USD 4.99 and annual USD 49.99 plans created/read back, enrollment disabled; zero subscriptions or charges.")'
+          # Routine deploys must never repeat historical provider provisioning.
+          # Existing encrypted merchant/webhook credentials and assets stay intact.
+          # Retrieve existing D1 plan mappings with SELECT only.
+          python3 scripts/read-network-plan-mappings.py > "$RUNNER_TEMP/network-plan-mappings.json"
+          AUDIT="$(curl --silent --show-error --fail-with-body --max-time 45 -X POST -H "Authorization: Bearer $PROBE_TOKEN" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/network-plan-mappings.json" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/audit-active-network-plans")"
+          AUDIT="$AUDIT" python3 -c 'import json,os; x=json.loads(os.environ["AUDIT"]); assert x.get("verified") is True and x.get("enrollmentEnabled") is False and x.get("chargesCreated") is False; p=x["plans"]; assert len(p)==2 and all(y["status"]=="ACTIVE" for y in p); assert {y["key"]:y["amount"] for y in p}=={"monthly":"4.99","annual":"49.99"}; print("VERIFIED: existing active PayPal plans match locked membership mappings; no charge or plan creation. Tax fields reported, not approved:", [(y["key"],y["taxPercentage"],y["taxInclusive"]) for y in p])'
+          rm -f "$RUNNER_TEMP/network-plan-mappings.json"
+
+      - name: Confirm founding beta still operational and billing remains disabled
+        run: |
+          curl --fail --silent --show-error https://brua1-music-network.a1productions0527.workers.dev/health | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["databaseReady"] and x["brokerConnected"] and x["memberApiEnabled"] and x["publicBetaEnabled"] and not x["billingEnabled"]; print("VERIFIED: founding beta remains available; paid enrollment disabled.")'
