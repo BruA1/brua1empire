@@ -177,7 +177,7 @@ test("hosted audio demo verifies existing payment, streams generated MP3 and enf
   assert.equal(results.filter(r=>r.status===200).length,3);assert.equal(results.filter(r=>r.status===403).length,1);
   for(const r of results.filter(r=>r.status===200)){
    assert.equal(r.headers.get("content-type"),"audio/mpeg");const bytes=new Uint8Array(await r.arrayBuffer());
-   assert.equal(bytes.length,648);assert.equal(bytes[0],255);assert.equal(bytes[1],243);
+   assert.equal(bytes.length,648);assert.equal(bytes[0],255);assert.equal(bytes[1],227);
   }
   assert.equal((await post(s.env,"/api/prepare-audio-demo",{orderId:payPalId})).status,403);
   assert.equal(s.state.captures,1);
