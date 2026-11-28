@@ -40,6 +40,7 @@ function setup() {
           o.status="COMPLETED";o.paypal_capture_id=args[0];return {meta:{changes:1}};
         }
         if (query.startsWith("INSERT INTO download_tokens")) {
+          if(query.includes("ON CONFLICT")&&tokens.has(args[0]))return {meta:{changes:0}};
           tokens.set(args[0],{order:args[1],expires:Date.now()+900000,max:3,count:0});return {meta:{changes:1}};
         }
         if (query.includes("UPDATE download_tokens SET download_count")) {
@@ -157,4 +158,28 @@ test("uncertain capture never blindly charges again; successful provider reconci
     const reconciled=await post(s.env,"/api/capture-order",{orderId:payPalId});
     assert.equal(reconciled.status,200);assert.equal(reconciled.data.verified,true);assert.equal(s.state.captures,1);
   }finally{s.restore();}
+});
+
+test("hosted audio demo verifies existing payment, streams generated MP3 and enforces stable three-use grant",async()=>{
+ const s=setup();try{
+  const page=await worker.fetch(new Request(origin+"/audio-test"),{});assert.equal(page.status,200);assert.match(await page.text(),/No new charge/);
+  await post(s.env,"/api/create-order",{productId:"BRUA1-INS-0001",tier:"basic",sandboxAcknowledged:true});
+  assert.equal((await post(s.env,"/api/prepare-audio-demo",{orderId:payPalId})).status,403);
+  await post(s.env,"/api/capture-order",{orderId:payPalId});
+  assert.equal((await post(s.env,"/api/prepare-audio-demo",{orderId:payPalId},"wrong")).status,401);
+  const a=await post(s.env,"/api/prepare-audio-demo",{orderId:payPalId});
+  assert.equal(a.status,200);assert.equal(a.data.verified,true);assert.match(a.data.testLicense,/NOT A LEGAL LICENSE/);
+  const b=await post(s.env,"/api/prepare-audio-demo",{orderId:payPalId});assert.equal(b.data.token,a.data.token);
+  assert.equal(s.tokens.has(a.data.token),false);
+  const ordinary=await post(s.env,"/api/issue-test-receipt",{orderId:payPalId});
+  assert.equal((await post(s.env,"/api/download-audio-demo",{token:ordinary.data.token})).status,403);
+  const results=await Promise.all(Array.from({length:4},()=>worker.fetch(req("/api/download-audio-demo",{token:a.data.token}),s.env)));
+  assert.equal(results.filter(r=>r.status===200).length,3);assert.equal(results.filter(r=>r.status===403).length,1);
+  for(const r of results.filter(r=>r.status===200)){
+   assert.equal(r.headers.get("content-type"),"audio/mpeg");const bytes=new Uint8Array(await r.arrayBuffer());
+   assert.equal(bytes.length,648);assert.equal(bytes[0],255);assert.equal(bytes[1],243);
+  }
+  assert.equal((await post(s.env,"/api/prepare-audio-demo",{orderId:payPalId})).status,403);
+  assert.equal(s.state.captures,1);
+ }finally{s.restore();}
 });
