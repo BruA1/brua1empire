@@ -3,7 +3,7 @@ import {provisionNetworkPlans,auditActiveNetworkPlans} from "../../fulfillment/n
 import {auditPrivateAudio} from "../../fulfillment/audit-private-audio.mjs";
 import {verifyLiveMerchant} from "../../fulfillment/paypal-merchant-probe.mjs";
 import {seedPrivateAssets} from "../../fulfillment/seed-private-assets.mjs";
-import {provisionWebhook} from "../../fulfillment/paypal-webhook-provision.mjs";
+import {provisionWebhook,auditExistingWebhook} from "../../fulfillment/paypal-webhook-provision.mjs";
 import {checkoutRoute} from "./checkout-routes.mjs";
 import {probeStorage} from "../../fulfillment/storage-probe.mjs";
 /**
@@ -143,7 +143,9 @@ export default {
       try{
         const body=await request.text();
         if(body.length>2048)throw Error("Input too large");
-        return respond(200,await auditActiveNetworkPlans(env,JSON.parse(body)));
+        const plans=await auditActiveNetworkPlans(env,JSON.parse(body));
+        const webhook=await auditExistingWebhook(env);
+        return respond(200,{...plans,webhook});
       }catch{return respond(502,{verified:false,code:"ACTIVE_PLAN_AUDIT_FAILED"});}
     }
     if(url.pathname==="/internal/provision-network-plans"){
