@@ -11,3 +11,34 @@ test("wrong plan, binding or override cannot grant access",()=>{for(const change
 test("failed and refunded payments and suspension do not grant access",()=>{for(const status of ["PENDING","FAILED","REFUNDED","PARTIALLY_REFUNDED"])assert.equal(decideEntitlement({...input,transactions:[{...tx,status}]}).accessUntil,0);assert.equal(decideEntitlement({...input,subscription:{...subscription,status:"SUSPENDED"}}).accessUntil,0);assert.equal(decideEntitlement({...input,subscription:{...subscription,billing_info:{...subscription.billing_info,failed_payments_count:1}}}).accessUntil,0);});
 test("cancellation preserves verified paid period and never creates new access",()=>{const prior=decideEntitlement(input),canceled={...subscription,status:"CANCELLED"};assert.equal(decideEntitlement({...input,subscription:canceled,prior}).accessUntil,prior.accessUntil);assert.equal(decideEntitlement({...input,subscription:canceled}).accessUntil,0);assert.equal(decideEntitlement({...input,subscription:canceled,prior,transactions:[{...tx,status:"REFUNDED"}]}).accessUntil,0);});
 test("duplicate payment cannot extend access and annual pricing is enforced",()=>{const prior=decideEntitlement(input);assert.equal(decideEntitlement({...input,prior,subscription:{...subscription,billing_info:{...subscription.billing_info,next_billing_time:"2026-12-25T06:00:00Z"}}}).accessUntil,0);assert.equal(decideEntitlement({...input,binding:{...binding,cycle:"annual"}}).accessUntil,0);});
+
+test("verified renewal extends access only for a new completed transaction",()=>{
+ const prior=decideEntitlement(input);
+ const renewalTime="2026-12-24T06:00:00Z", nextTime="2027-01-24T06:00:00Z";
+ const renewed={...subscription,billing_info:{...subscription.billing_info,last_payment:{...subscription.billing_info.last_payment,time:renewalTime},next_billing_time:nextTime}};
+ const renewal={...tx,id:"PAYMENT456",time:renewalTime};
+ const at=Date.parse("2026-12-24T07:00:00Z")/1000;
+ const args={binding,subscription:renewed,transactions:[renewal],prior,now:at};
+ const result=decideEntitlement(args);
+ assert.equal(result.status,"ACTIVE");
+ assert.equal(result.accessUntil,Date.parse(nextTime)/1000);
+ assert.equal(result.transactionId,renewal.id);
+ assert.deepEqual(decideEntitlement({...args,prior:result}),result);
+ for(const status of ["PENDING","FAILED","REFUNDED","REVERSED"])assert.equal(decideEntitlement({...args,transactions:[{...renewal,status}]}).accessUntil,0);
+ assert.equal(decideEntitlement({...args,transactions:[{...renewal,id:tx.id}]}).accessUntil,0);
+ assert.equal(decideEntitlement({...args,transactions:[renewal,renewal]}).accessUntil,0);
+ assert.equal(decideEntitlement({...args,prior:{...prior,manualHold:true}}).accessUntil,0);
+});
+test("annual subscription verifies USD 49.99 and a bounded annual paid period",()=>{
+ const annual={...binding,cycle:"annual"};
+ const amount={currency_code:"USD",value:"49.99"};
+ const s={...subscription,billing_info:{...subscription.billing_info,last_payment:{amount,time:paidAt},next_billing_time:"2027-11-24T06:00:00Z"}};
+ const transaction={...tx,amount_with_breakdown:{gross_amount:amount}};
+ const args={binding:annual,subscription:s,transactions:[transaction],now};
+ const r=decideEntitlement(args);
+ assert.equal(r.status,"ACTIVE");
+ assert.equal(r.accessUntil,Date.parse(s.billing_info.next_billing_time)/1000);
+ assert.equal(decideEntitlement({...args,transactions:[tx]}).accessUntil,0);
+ assert.equal(decideEntitlement({...args,subscription:{...s,billing_info:{...s.billing_info,next_billing_time:"2028-01-24T06:00:00Z"}}}).accessUntil,0);
+ assert.equal(decideEntitlement({...args,now:r.accessUntil}).accessUntil,0);
+});
