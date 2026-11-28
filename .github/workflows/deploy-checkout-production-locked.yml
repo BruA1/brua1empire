@@ -10,6 +10,11 @@ on:
       - "tests/paypal-webhook-provision.test.mjs"
       - "fulfillment/network-paypal-broker.mjs"
       - "tests/network-paypal-plans.test.mjs"
+      - "tests/network-enrollment.test.mjs"
+      - "tests/network-subscription-entitlement.test.mjs"
+      - "workers/brua1-music-network/enrollment.mjs"
+      - "workers/brua1-music-network/subscription-entitlement.mjs"
+      - "workers/brua1-music-network/schema.sql"
       - "scripts/read-network-plan-mappings.py"
       - "fulfillment/private-master-key-digests.json"
       - "fulfillment/production-paypal-client.mjs"
@@ -29,6 +34,11 @@ on:
       - "tests/paypal-webhook-provision.test.mjs"
       - "fulfillment/network-paypal-broker.mjs"
       - "tests/network-paypal-plans.test.mjs"
+      - "tests/network-enrollment.test.mjs"
+      - "tests/network-subscription-entitlement.test.mjs"
+      - "workers/brua1-music-network/enrollment.mjs"
+      - "workers/brua1-music-network/subscription-entitlement.mjs"
+      - "workers/brua1-music-network/schema.sql"
       - "scripts/read-network-plan-mappings.py"
       - "fulfillment/private-master-key-digests.json"
       - "fulfillment/production-paypal-client.mjs"
@@ -58,6 +68,8 @@ jobs:
           ! grep -Eq '^\[\[(d1_databases|r2_buckets)\]\]|^route\s*=' workers/brua1-checkout-production/wrangler.toml
           grep -Fq 'CHECKOUT_ROUTES_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
           grep -Fq 'LIVE_CHECKOUT_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
+      - name: Verify membership enrollment and recurring payment entitlement with isolated fixtures
+        run: node --test tests/network-enrollment.test.mjs tests/network-subscription-entitlement.test.mjs
   deploy-locked-only:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: qa
