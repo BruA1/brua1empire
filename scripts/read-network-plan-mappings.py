@@ -19,4 +19,9 @@ rows=results[0]["results"]
 assert len(rows)==2 and {r["cycle"]:r["price_cents"] for r in rows}=={"monthly":499,"annual":4999}
 assert all(r["currency"]=="USD" and r["enrollment_enabled"]==0 and re.fullmatch(r"P-[A-Z0-9]{24}",r["provider_plan_id"]) for r in rows)
 assert len({r["provider_plan_id"] for r in rows})==2
+# Cross-check the two owner-activated plan IDs; never substitute other plans.
+assert {r["cycle"]:r["provider_plan_id"] for r in rows}=={
+    "monthly":"P-3058357093604013FNMCTNIQ",
+    "annual":"P-3PD2803530443734KNMCTNIY",
+}, "Owner-approved plan IDs differ from D1 mappings"
 print(json.dumps(rows))
