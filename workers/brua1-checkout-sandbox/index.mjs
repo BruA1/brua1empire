@@ -198,6 +198,64 @@ async function downloadReceipt(env, token) {
   return new Response(body, { headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8",
     "Content-Disposition": 'attachment; filename="BruA1-SANDBOX-Receipt.txt"' } });
 }
+
+const AUDIO_DEMO_HTML='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BruA1 protected audio demo</title><style>body{background:#10131a;color:#f7f7fa;font:16px/1.5 system-ui;max-width:550px;margin:auto;padding:24px}label{display:block;margin:16px 0}input{display:block;width:100%;box-sizing:border-box;padding:12px;background:#222937;color:white;border:1px solid #64748b;border-radius:6px}button{display:block;padding:14px;margin:14px 0;background:#edba62;color:#17130f;border:0;border-radius:6px;font-weight:700}button[hidden]{display:none}a{color:#edba62}#result{overflow-wrap:anywhere}</style><script defer src="/audio-test.js"></script><h1>BruA1 protected audio demo</h1><p>Sandbox only. No new charge. Use a previously completed Basic test order for 108 in the Shade. The delivered MP3 is a generated test tone, not the instrumental or a legal license.</p><label>Completed sandbox order ID<input id="order" maxlength="30" autocomplete="off"></label><label>Private sandbox test key<input id="key" type="password" autocomplete="off"></label><button id="verify">Verify payment and prepare download</button><button id="license" hidden>Download test license receipt</button><button id="audio" hidden>Download protected test MP3</button><p id="result" role="status">Enter your existing order. No payment will be created or captured.</p><p><a href="/test">Open original PayPal sandbox checkout</a></p></html>';
+const AUDIO_DEMO_JS=`
+"use strict";
+const el=id=>document.getElementById(id);
+const order=el("order"),key=el("key"),status=el("result");
+let grant=null,busy=false;
+const query=new URLSearchParams(location.search);
+if(/^[A-Z0-9]{10,30}$/.test(query.get("order")||""))order.value=query.get("order");
+history.replaceState(null,"",location.pathname);
+async function post(path,data){
+ const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key.value},body:JSON.stringify(data),cache:"no-store"});
+ if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||"Test unavailable");}return r;
+}
+function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),10000);}
+el("verify").onclick=async()=>{
+ if(busy)return;busy=true;el("verify").disabled=true;grant=null;el("license").hidden=true;el("audio").hidden=true;
+ try{
+  status.textContent="Rechecking the existing sandbox payment…";
+  const x=await(await post("/api/prepare-audio-demo",{orderId:order.value.trim()})).json();
+  if(x.verified!==true||!x.token||!x.testLicense)throw Error("Entitlement not verified");
+  grant=x;el("license").hidden=false;el("audio").hidden=false;
+  status.textContent="Payment verified. Test license and protected MP3 ready. Three uses, 15-minute maximum. No real master delivered.";
+ }catch(e){status.textContent=e.message;}finally{busy=false;el("verify").disabled=false;}
+};
+el("license").onclick=()=>{if(grant)download(new Blob([grant.testLicense],{type:"text/plain"}),"BruA1-SANDBOX-License-Receipt.txt");};
+el("audio").onclick=async()=>{
+ if(!grant||busy)return;busy=true;el("audio").disabled=true;
+ try{const r=await post("/api/download-audio-demo",{token:grant.token});if(r.headers.get("Content-Type")!=="audio/mpeg")throw Error("Unexpected file type");download(await r.blob(),"BruA1-SANDBOX-Test-Tone.mp3");status.textContent="Protected test MP3 downloaded. Open it to hear the generated tone.";}
+ catch(e){status.textContent=e.message;}finally{busy=false;el("audio").disabled=false;}
+};
+`;
+const AUDIO_FIXTURE_B64="/+MYxAAK8AbVuUEAAv9HcNtgBg+D4PvUCAIHIPg+fxOD4PoggcRB8H34IOu/wxwG/SGOXfznT7ulJoc4WcQ3/GVEJRyhC3+D/+MYxA8QmUKQAZRQAG8H6ge5ABlxEnAPiYDmR1gd6mHvgGgCQCorCKC6//IR6KpEPh8ab//5CgNCUJA1/4lOg0r//////////+MYxAcOaKY8Ad4AAP/////40iEYA4ASSQXAKMCsF4wfwajCHFKMQulwxvhNjDbBaMD0D4FAXiEAMDAKoSW07dP//vgSpVAg/+MYxAgNqKYsAFa8YCmJFGfQGycnl9GIANucd+h5p+CpmGqC8YJQC5QA8gRBoACAVL6x////3+U///9a/1//fGMDIYEAAdcF/+MYxAwO6KYsAKewgIIBpyIHmpGIyKqc5FMpq8iHmHkCsYMoFpgYARG6RjOX8Urx///Z/v9P////////Rf//+TsVQOAwSYQN/+MYxAsNaKYwAAb+RJgKECJ0AhGBgSyEkYCKDdEgESDADgwAMAVCAAsiAEECa4b/////+j///1L///4xgBgAA30DACAcDAsB/+MYxBANOKZAAVYAACAQC8DEaMsDH2bUDq7FsDekP4DBsCADAMAkAIF4CQCiPhmBCiEgEj/HMIIwyn+MwVBZggpIuB2k4jeP/+MYxBYSiS6UKZRoAIA5NITgLgBtwDgYSK//gnYK+PMd4mZT//8zL5usvhc//y4nPh8u//6AfAZomNf//QTcauQqO1ct2AA//+MYxAYM8LbRucMAA/2Zl/4zMpcYMzNxmZtVAm/VVAQp/QUGCvBQUKf4KDHf0FChvgoMFP8FChv+SCpMQU1FMy4xMDCqqqqq";
+async function demoToken(env,orderId){
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(env.CHECKOUT_TEST_KEY),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return hex(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode("brua1-audio-demo-v1:"+orderId))));
+}
+async function prepareAudioDemo(env,id){
+ const stored=await env.ORDERS_DB.prepare("SELECT id,paypal_order_id,product_id,status,paypal_capture_id FROM orders WHERE paypal_order_id = ?").bind(id).first();
+ if(!stored||stored.status!=="COMPLETED"||stored.product_id!==PILOT.id||!stored.paypal_capture_id)return json({error:"A completed Basic sandbox payment is required"},403);
+ const details=await paypal(env,"/v2/checkout/orders/"+id),capture=findCompletedCapture(details);
+ if(details.status!=="COMPLETED"||!capture||capture.id!==stored.paypal_capture_id)return json({error:"Sandbox payment re-verification failed"},409);
+ const raw=await demoToken(env,id),hash=await sha256(raw);
+ await env.ORDERS_DB.prepare("INSERT INTO download_tokens (token_hash, order_id, expires_at, max_downloads) SELECT ?,id,datetime('now','+15 minutes'),3 FROM orders WHERE id=? AND status='COMPLETED' ON CONFLICT(token_hash) DO NOTHING").bind(hash,stored.id).run();
+ const row=await env.ORDERS_DB.prepare("SELECT o.paypal_order_id,o.product_id,o.status FROM download_tokens t JOIN orders o ON o.id=t.order_id WHERE t.token_hash=? AND t.expires_at>datetime('now') AND t.download_count<t.max_downloads AND o.status='COMPLETED'").bind(hash).first();
+ if(!row||row.paypal_order_id!==id||row.product_id!==PILOT.id)return json({error:"Demo token expired or exhausted. No new payment was made."},403);
+ return json({sandbox:true,verified:true,token:raw,format:"mp3",maxDownloads:3,testLicense:"BRUA1 SANDBOX DEMONSTRATION — NOT A LEGAL LICENSE\\nOrder: "+id+"\\nProduct: 108 in the Shade\\nBasic: $29.99 sandbox funds\\nGenerated test-tone MP3 only; no rights granted."});
+}
+async function downloadAudioDemo(env,raw){
+ const hash=await sha256(raw);
+ const row=await env.ORDERS_DB.prepare("SELECT o.paypal_order_id,o.product_id,o.status FROM download_tokens t JOIN orders o ON o.id=t.order_id WHERE t.token_hash=? AND t.expires_at>datetime('now') AND t.download_count<t.max_downloads AND o.status='COMPLETED'").bind(hash).first();
+ if(!row||row.product_id!==PILOT.id||!sameSecret(raw,await demoToken(env,row.paypal_order_id)))return json({error:"Invalid, expired or exhausted demo token"},403);
+ const claim=await env.ORDERS_DB.prepare("UPDATE download_tokens SET download_count=download_count+1 WHERE token_hash=? AND expires_at>datetime('now') AND download_count<max_downloads AND EXISTS (SELECT 1 FROM orders o WHERE o.id=download_tokens.order_id AND o.status='COMPLETED')").bind(hash).run();
+ if(claim.meta?.changes!==1)return json({error:"Demo download limit reached"},403);
+ const bytes=Uint8Array.from(atob(AUDIO_FIXTURE_B64),ch=>ch.charCodeAt(0));
+ return new Response(bytes,{headers:{...HEADERS,"Content-Type":"audio/mpeg","Content-Disposition":'attachment; filename="BruA1-SANDBOX-Test-Tone.mp3"'}});
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url), path = url.pathname;
@@ -206,6 +264,8 @@ export default {
     if (path === "/network-test" && request.method === "GET") return networkTestHtml();
     if (path === "/network-test.js" && request.method === "GET") return networkTestJs();
     if (path === "/test" && request.method === "GET") return htmlResponse();
+    if (path === "/audio-test" && request.method === "GET") return new Response(AUDIO_DEMO_HTML,{headers:{...HEADERS,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}});
+    if (path === "/audio-test.js" && request.method === "GET") return new Response(AUDIO_DEMO_JS,{headers:{...HEADERS,"Content-Type":"text/javascript; charset=utf-8"}});
     if (path === "/matrix" && request.method === "GET") return matrixHtml();
     if (path === "/matrix.js" && request.method === "GET") return matrixJs();
     if (path === "/test.js" && request.method === "GET")
@@ -224,6 +284,14 @@ export default {
     try {
       if (path.startsWith("/api/network-test/")) return await handleNetworkSandbox({env,path,data,origin:url.origin,paypal:(p,m,b,k)=>paypal(env,p,m,b,k)});
       if (path.startsWith("/api/matrix/")) return await handleMatrixApi({env,path,data,origin:url.origin});
+      if (path === "/api/prepare-audio-demo") {
+        if(!ORDER_ID.test(data.orderId||""))return json({error:"Invalid sandbox order ID"},400);
+        return await prepareAudioDemo(env,data.orderId);
+      }
+      if (path === "/api/download-audio-demo") {
+        if(!TOKEN.test(data.token||""))return json({error:"Invalid demo token"},400);
+        return await downloadAudioDemo(env,data.token);
+      }
       if (path === "/api/create-order") {
         if (data.productId !== PILOT.id || data.tier !== PILOT.tier || data.sandboxAcknowledged !== true)
           return json({ error: "Unsupported sandbox product or missing test acknowledgement" }, 400);
