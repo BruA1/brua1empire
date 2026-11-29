@@ -1,0 +1,113 @@
+"""Fail-closed check of distinct Boss review on exact PR head; no generated code executed."""
+import json, os, re, subprocess, sys, urllib.request
+BASELINE="d875ead35ca782c6e552cfcf4466abe6b3b474c5"
+PREFIX="workers/brua1-owner-admin/"
+EXTRA={"tests/owner-admin.test.mjs","scripts/activate-owner-admin.py"}
+ADMIN_ALLOWED={PREFIX+name for name in ("dashboard.mjs","index.mjs","commands.mjs","registry.mjs","auth.mjs","commands-schema.sql")}|{"tests/owner-admin.test.mjs"}
+POLICY={"scripts/os-boss-review.py",".github/workflows/os-boss-review.yml",".github/workflows/activate-owner-admin.yml",".github/workflows/owner-admin-review.yml","scripts/os-agent-proposal.py",".github/workflows/os-agent-proposals.yml",".github/CODEOWNERS","CODEOWNERS","docs/os-boss-approval.md"}
+def backend(path):
+    return path in EXTRA or (path.startswith(PREFIX) and path!=PREFIX+"dashboard.mjs")
+def protected(path):
+    return backend(path) or path in POLICY
+def require(condition,reason):
+    if not condition: raise RuntimeError(reason)
+def admin_scope(pr,files,admin_login,boss_login):
+    if not admin_login:return
+    require(admin_login.lower()!=boss_login.lower(),"Secretary and Boss identities must be distinct")
+    if pr["user"]["login"].lower()!=admin_login.lower():return
+    for f in files:
+        require(f["filename"] in ADMIN_ALLOWED and (not f.get("previous_filename") or f["previous_filename"] in ADMIN_ALLOWED),"Secretary may modify Executive Command Center source only")
+def api(path):
+    require(path.startswith("/repos/BruA1/brua1empire/"),"Repository scope violation")
+    token=os.environ.get("GH_TOKEN")
+    require(bool(token),"GitHub read token missing")
+    req=urllib.request.Request("https://api.github.com"+path,headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"})
+    with urllib.request.urlopen(req,timeout=30) as response: return json.load(response)
+def pages(path):
+    rows=[]
+    for page in range(1,31):
+        batch=api(path+("&" if "?" in path else "?")+f"per_page=100&page={page}")
+        require(isinstance(batch,list),"Unexpected GitHub response")
+        rows.extend(batch)
+        if len(batch)<100:return rows
+    raise RuntimeError("Incomplete paginated evidence")
+def approval(pr,reviews,reviewer):
+    require(bool(reviewer) and re.fullmatch(r"[A-Za-z0-9-]+(?:\[bot\])?",reviewer),"Independent Boss reviewer not configured")
+    reviewer=reviewer.lower()
+    require(pr["user"]["login"].lower()!=reviewer,"Self-approval forbidden")
+    head=pr["head"]["sha"]
+    decisions=[r for r in reviews if (r.get("user") or {}).get("login","").lower()==reviewer and r.get("state") in ("APPROVED","CHANGES_REQUESTED","DISMISSED")]
+    decisions.sort(key=lambda r:(r.get("submitted_at") or "",r["id"]))
+    require(bool(decisions),"Boss review required")
+    latest=decisions[-1]
+    require(latest["state"]=="APPROVED" and latest.get("commit_id")==head,"Approval absent, revoked, or stale: exact current head required")
+    if pr.get("merged_at"):
+        require(bool(latest.get("submitted_at")) and latest["submitted_at"]<=pr["merged_at"],"Approval must precede merge")
+    return head
+def git(*args):
+    return subprocess.check_output(["git",*args],text=True).strip()
+def local_tree(commit):
+    rows=git("ls-tree","-r",commit).splitlines()
+    return {p:(mode,sha) for line in rows if line for meta,p in [line.split("\t",1)] for mode,kind,sha in [meta.split()] if backend(p)}
+def remote_tree(commit):
+    commit_data=api("/repos/BruA1/brua1empire/git/commits/"+commit)
+    result=api("/repos/BruA1/brua1empire/git/trees/"+commit_data["tree"]["sha"]+"?recursive=1")
+    require(not result.get("truncated"),"Incomplete approved tree")
+    return {r["path"]:(r["mode"],r["sha"]) for r in result["tree"] if r["type"]=="blob" and backend(r["path"])}
+def check_pr(number):
+    root="/repos/BruA1/brua1empire/pulls/"+str(number)
+    pr=api(root)
+    require(pr["base"]["ref"]=="main","Not main-targeted")
+    files=pages(root+"/files")
+    require(len(files)==pr["changed_files"],"Incomplete PR file evidence")
+    admin_scope(pr,files,os.getenv("OS_ADMIN_DEVELOPER_LOGIN",""),os.getenv("OS_BOSS_REVIEWER_LOGIN",""))
+    if not any(protected(f["filename"]) or protected(f.get("previous_filename","")) for f in files):
+        print("PASS: No protected backend or review-policy files changed");return
+    approval(pr,pages(root+"/reviews"),os.getenv("OS_BOSS_REVIEWER_LOGIN",""))
+    print("PASS: Independent Boss approval verified for exact PR head")
+def check_deployment():
+    current=local_tree("HEAD")
+    if current==local_tree(BASELINE):
+        print("PASS: Backend tree unchanged from previously deployed baseline");return
+    # Find most recent actual protected-tree change, ignoring unrelated main commits.
+    commits=git("rev-list","--first-parent",BASELINE+"..HEAD").splitlines()
+    require(len(commits)<=500,"Review history exceeds bounded verification")
+    changed=next((c for c in commits if local_tree(c)!=local_tree(c+"^1")),None)
+    require(bool(changed),"No attributable protected backend commit")
+    prs=pages("/repos/BruA1/brua1empire/commits/"+changed+"/pulls")
+    candidates=[p for p in prs if p.get("merged_at") and p.get("merge_commit_sha")==changed and p["base"]["ref"]=="main"]
+    require(len(candidates)==1,"No unique reviewed merge for changed backend")
+    pr=candidates[0]
+    head=approval(pr,pages("/repos/BruA1/brua1empire/pulls/"+str(pr["number"])+"/reviews"),os.getenv("OS_BOSS_REVIEWER_LOGIN",""))
+    require(remote_tree(head)==current,"Deployed backend differs from Boss-reviewed source tree")
+    print("PASS: Deployment backend matches exact independently approved PR tree")
+def selftest():
+    p={"user":{"login":"admin-agent"},"head":{"sha":"a"*40}}
+    good={"id":1,"user":{"login":"boss-agent"},"state":"APPROVED","commit_id":"a"*40,"submitted_at":"2026-11-29T00:00:00Z"}
+    assert approval(p,[good],"boss-agent")=="a"*40
+    for reviews,reviewer,pr in [([],"boss-agent",p),([good],"",p),([good],"admin-agent",p),([{**good,"commit_id":"b"*40}],"boss-agent",p),([good,{**good,"id":2,"state":"CHANGES_REQUESTED"}],"boss-agent",p),([good,{**good,"id":2,"state":"DISMISSED"}],"boss-agent",p)]:
+        try: approval(pr,reviews,reviewer)
+        except RuntimeError: pass
+        else: raise AssertionError("Invalid approval accepted")
+    assert backend(PREFIX+"auth.mjs") and protected(".github/workflows/os-boss-review.yml")
+    assert not backend(PREFIX+"dashboard.mjs") and not protected("index.html")
+    # A review after merge is not pre-merge authorization.
+    try: approval({**p,"merged_at":"2026-11-28T00:00:00Z"},[good],"boss-agent")
+    except RuntimeError: pass
+    else: raise AssertionError("Post-merge approval accepted")
+    for path in ADMIN_ALLOWED:
+        admin_scope(p,[{"filename":path}],"admin-agent","boss-agent")
+    for f in [{"filename":"index.html"},{"filename":"workers/brua1-music-network/index.mjs"},{"filename":".github/workflows/activate-owner-admin.yml"},{"filename":PREFIX+"index.mjs","previous_filename":"shop.html"},{"filename":"scripts/os-boss-review.py"}]:
+        try: admin_scope(p,[f],"admin-agent","boss-agent")
+        except RuntimeError: pass
+        else: raise AssertionError("Secretary outside-scope file accepted")
+    print("PASS: exact approval and Executive Command Center-only scope tests")
+if __name__=="__main__":
+    try:
+        if sys.argv[1]=="--self-test":selftest()
+        elif sys.argv[1]=="--pr":check_pr(int(sys.argv[2]))
+        elif sys.argv[1]=="--deploy":check_deployment()
+        else:raise RuntimeError("Unknown mode")
+    except Exception as e:
+        print("BLOCKED:",str(e) if isinstance(e,RuntimeError) else type(e).__name__)
+        sys.exit(1)
