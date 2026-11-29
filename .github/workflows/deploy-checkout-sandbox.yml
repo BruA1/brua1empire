@@ -9,6 +9,7 @@ on:
       - "workers/brua1-checkout-sandbox/network-test.mjs"
       - "workers/brua1-checkout-sandbox/wrangler.toml"
       - "workers/brua1-music-network/reconcile-inbox.mjs"
+      - "workers/brua1-music-network/subscription-entitlement.mjs"
       - "workers/brua1-music-network/schema.sql"
       - "workers/brua1-checkout-sandbox/sandbox-matrix.mjs"
       - "workers/brua1-checkout-sandbox/sandbox-skus.mjs"
@@ -46,7 +47,7 @@ jobs:
           node --check workers/brua1-checkout-sandbox/network-test.mjs
           node --check workers/brua1-checkout-sandbox/sandbox-matrix.mjs
           node --check workers/brua1-checkout-sandbox/sandbox-skus.mjs
-          node --test tests/checkout-sandbox.test.mjs tests/checkout-sandbox-matrix.test.mjs tests/network-enrollment.test.mjs tests/network-sandbox-webhook.test.mjs
+          node --test tests/checkout-sandbox.test.mjs tests/checkout-sandbox-matrix.test.mjs tests/network-enrollment.test.mjs tests/network-subscription-entitlement.test.mjs tests/network-sandbox-webhook.test.mjs
           node --input-type=module -e "import {matrixSanityCheck} from './workers/brua1-checkout-sandbox/sandbox-matrix.mjs';const x=matrixSanityCheck();if(x.tracks!==36||x.variants!==108||x.held!==3||x.realMoney||x.masterAudio)process.exit(1)"
           grep -Fq 'https://api-m.sandbox.paypal.com' workers/brua1-checkout-sandbox/index.mjs
           ! grep -Fq 'https://api-m.paypal.com' workers/brua1-checkout-sandbox/index.mjs

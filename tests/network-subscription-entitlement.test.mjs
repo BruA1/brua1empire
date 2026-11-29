@@ -42,3 +42,11 @@ test("annual subscription verifies USD 49.99 and a bounded annual paid period",(
  assert.equal(decideEntitlement({...args,subscription:{...s,billing_info:{...s.billing_info,next_billing_time:"2028-01-24T06:00:00Z"}}}).accessUntil,0);
  assert.equal(decideEntitlement({...args,now:r.accessUntil}).accessUntil,0);
 });
+
+test("PayPal zero balance with one decimal is valid, but nonzero, malformed, or subcent amounts are rejected",()=>{
+ const withBalance=(value,currency_code="USD")=>({...input,subscription:{...subscription,billing_info:{...subscription.billing_info,outstanding_balance:{currency_code,value}}}});
+ for(const value of ["0","0.0","0.00"])assert.equal(decideEntitlement(withBalance(value)).status,"ACTIVE");
+ for(const value of ["0.01","0.001","0.000","0e0","-0"," 0.0","0.0 ","",0,null,"0.00\n"])assert.equal(decideEntitlement(withBalance(value)).accessUntil,0);
+ assert.equal(decideEntitlement(withBalance("0.0","EUR")).accessUntil,0);
+ for(const value of ["4.98","5","4.990","4.991","4.99e0"])assert.equal(decideEntitlement({...input,transactions:[{...tx,amount_with_breakdown:{gross_amount:{currency_code:"USD",value}}}]}).accessUntil,0);
+});
