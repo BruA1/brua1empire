@@ -1,6 +1,7 @@
 // Real PayPal SANDBOX test, guarded by existing checkout test key and sandbox-only environment.
 // Shared membership enrollment/entitlement modules; isolated network_ tables in sandbox D1.
-import {beginEnrollment,refreshEnrollment,cancelEnrollment} from "../brua1-music-network/enrollment.mjs";
+import {NETWORK_EVENTS,drainNetworkInbox} from "../brua1-music-network/reconcile-inbox.mjs";
+import {beginEnrollment} from "../brua1-music-network/enrollment.mjs";
 import {redeemInvite} from "../brua1-music-network/auth.mjs";
 import {networkRoute} from "../brua1-music-network/index.mjs";
 const name="BruA1 Music Network SANDBOX QA",planName=name+" Monthly",version="SANDBOX-QA-ONLY";
@@ -10,6 +11,59 @@ const hash=async x=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new 
 const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const first=(db,sql,...args)=>stmt(db,sql,...args).first();
 const json=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+const WEBHOOK_ORIGIN="https://brua1-checkout-sandbox.a1productions0527.workers.dev",WEBHOOK_URL=WEBHOOK_ORIGIN+"/api/network-webhook";
+const eventRef=/^[A-Za-z0-9_-]{1,128}$/,subRef=/^I-[A-Z0-9]{8,32}$/;
+function sandboxOnly(env){if(env.PAYPAL_ENVIRONMENT!=="sandbox"||!env.ORDERS_DB)throw Error("Sandbox only");}
+export async function ensureSandboxNetworkWebhook(env,paypal){
+ sandboxOnly(env);
+ const db=env.ORDERS_DB,stored=await first(db,"SELECT webhook_id FROM network_sandbox_webhook WHERE singleton=1");
+ const listing=await paypal("/v1/notifications/webhooks");
+ if(!Array.isArray(listing.webhooks))throw Error("Invalid sandbox webhook listing");
+ const found=listing.webhooks.filter(w=>w.url===WEBHOOK_URL);
+ if(found.length>1||stored&&found[0]?.id!==stored.webhook_id)throw Error("Webhook identity mismatch");
+ let w=found[0];
+ if(!w)w=await paypal("/v1/notifications/webhooks","POST",{url:WEBHOOK_URL,event_types:NETWORK_EVENTS.map(name=>({name}))},"brua1-network-sandbox-webhook-v1");
+ if(!/^[A-Z0-9]{8,50}$/.test(w.id||""))throw Error("Invalid webhook ID");
+ const path="/v1/notifications/webhooks/"+w.id;
+ const before=await paypal(path);
+ if(before.id!==w.id||before.url!==WEBHOOK_URL||!Array.isArray(before.event_types))throw Error("Webhook identity mismatch");
+ const existing=before.event_types.map(t=>t.name);
+ if(existing.some(n=>typeof n!=="string"))throw Error("Invalid event list");
+ const missing=NETWORK_EVENTS.filter(n=>!existing.includes(n)&&!existing.includes("*"));
+ if(missing.length)await paypal(path,"PATCH",[{op:"replace",path:"/event_types",value:[...new Set([...existing,...missing])].map(name=>({name}))}]);
+ const after=await paypal(path),names=after.event_types?.map(t=>t.name)||[];
+ if(after.id!==w.id||after.url!==WEBHOOK_URL||![...existing,...NETWORK_EVENTS].every(n=>names.includes(n)||names.includes("*")))throw Error("Webhook coverage mismatch");
+ await stmt(db,"INSERT INTO network_sandbox_webhook(singleton,webhook_id) VALUES(1,?) ON CONFLICT(singleton) DO NOTHING",w.id).run();
+ if((await first(db,"SELECT webhook_id FROM network_sandbox_webhook WHERE singleton=1"))?.webhook_id!==w.id)throw Error("Webhook binding mismatch");
+ return {sandbox:true,verified:true,events:NETWORK_EVENTS.length,livePayments:false};
+}
+export async function processSandboxNetworkInbox(env,paypal){
+ sandboxOnly(env);
+ return drainNetworkInbox({NETWORK_RECONCILIATION_ENABLED:"true",NETWORK_DB:env.ORDERS_DB,NETWORK_INBOX_DB:env.ORDERS_DB},sandboxBroker(paypal,WEBHOOK_ORIGIN),Math.floor(Date.now()/1000));
+}
+export async function receiveSandboxNetworkWebhook(env,request,paypal){
+ sandboxOnly(env);
+ if(request.method!=="POST"||request.headers.get("Origin")||!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json"))return json({error:"Webhook POST required"},405);
+ const saved=await first(env.ORDERS_DB,"SELECT webhook_id FROM network_sandbox_webhook WHERE singleton=1");
+ if(!saved)return json({error:"Sandbox webhook not configured"},503);
+ const reader=request.body?.getReader();if(!reader)return json({error:"Body required"},400);
+ const chunks=[];let size=0;
+ for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>131072){await reader.cancel();return json({error:"Too large"},413);}chunks.push(value);}
+ const bytes=new Uint8Array(size);let off=0;for(const c of chunks){bytes.set(c,off);off+=c.length;}
+ const event=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+ const headers={transmission_id:request.headers.get("paypal-transmission-id"),transmission_time:request.headers.get("paypal-transmission-time"),cert_url:request.headers.get("paypal-cert-url"),auth_algo:request.headers.get("paypal-auth-algo"),transmission_sig:request.headers.get("paypal-transmission-sig")};
+ if(Object.values(headers).some(x=>!x)||!headers.cert_url.startsWith("https://"))return json({error:"Signature required"},400);
+ const result=await paypal("/v1/notifications/verify-webhook-signature","POST",{...headers,webhook_id:saved.webhook_id,webhook_event:event});
+ if(result.verification_status!=="SUCCESS")return json({error:"Signature invalid"},400);
+ if(!NETWORK_EVENTS.includes(event.event_type))return json({accepted:true,ignored:true});
+ if(!eventRef.test(event.id||"")||!eventRef.test(event.resource?.id||""))return json({error:"Invalid event reference"},400);
+ const hint=subRef.test(event.resource.billing_agreement_id||"")?event.resource.billing_agreement_id:null;
+ await stmt(env.ORDERS_DB,"INSERT INTO network_verified_inbox(event_id,event_type,resource_id,subscription_hint,next_attempt_at) VALUES(?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING",event.id,event.event_type,event.resource.id,hint,Math.floor(Date.now()/1000)).run();
+ // Once stored, retry processing on cron even if provider readback is delayed.
+ try{await processSandboxNetworkInbox(env,paypal);}catch{}
+ return json({accepted:true});
+}
+
 async function findProduct(paypal){
  const found=[];
  for(let page=1;page<=100;page++){const r=await paypal("/v1/catalogs/products?page_size=20&page="+page+"&total_required=true");if(!Array.isArray(r.products))throw Error("Invalid catalog response");found.push(...r.products.filter(p=>p.name===name));if(!r.links?.some(l=>l.rel==="next")&&!(r.total_pages>page))break;if(page===100)throw Error("Catalog limit");}
@@ -37,6 +91,19 @@ function sandboxBroker(paypal,origin){
   return {path,s};
  }
  return {sandbox:true,
+  resolveSale:async reference=>{
+   let saleId=reference.resource_id;
+   if(reference.event_type==="PAYMENT.SALE.REFUNDED"){
+    const refund=await paypal("/v1/payments/refund/"+saleId);
+    if(refund.id!==saleId||!["completed","COMPLETED"].includes(refund.state)||!eventRef.test(refund.sale_id||""))return null;
+    saleId=refund.sale_id;
+   }
+   const sale=await paypal("/v1/payments/sale/"+saleId);
+   if(sale.id!==saleId)return null;
+   const providerSub=sale.billing_agreement_id;
+   if(providerSub&&reference.subscription_hint&&providerSub!==reference.subscription_hint)throw Error("Sale subscription mismatch");
+   return {saleId,subscriptionId:subRef.test(providerSub||"")?providerSub:reference.subscription_hint};
+  },
   createSubscription:async x=>{
    const r=await paypal("/v1/billing/subscriptions","POST",{plan_id:x.planId,custom_id:x.customId,quantity:"1",application_context:{brand_name:"BruA1 SANDBOX",shipping_preference:"NO_SHIPPING",user_action:"SUBSCRIBE_NOW",payment_method:{payee_preferred:"IMMEDIATE_PAYMENT_REQUIRED"},return_url:origin+"/network-test?returned=1",cancel_url:origin+"/network-test?canceled=1"}},x.requestId);
    if(!/^I-[A-Z0-9]{8,32}$/.test(r.id||""))throw Error("Invalid subscription");
@@ -59,6 +126,7 @@ export async function handleNetworkSandbox({env,path,data,origin,paypal}){
  const db=env.ORDERS_DB,now=Math.floor(Date.now()/1000),broker=sandboxBroker(paypal,origin);
  if(path==="/api/network-test/start"){
   if(data.sandboxAcknowledged!==true)return json({error:"Confirm sandbox test"},400);
+  await ensureSandboxNetworkWebhook(env,paypal);
   const plan=await ensurePlan(paypal);
   await stmt(db,"INSERT INTO network_billing_plans VALUES('monthly',?,499,'USD',1) ON CONFLICT(cycle) DO NOTHING",plan).run();
   const saved=await first(db,"SELECT * FROM network_billing_plans WHERE cycle='monthly'");
@@ -72,13 +140,28 @@ export async function handleNetworkSandbox({env,path,data,origin,paypal}){
  if(!/^[a-f0-9]{64}$/.test(data.sessionToken||""))return json({error:"Test session required"},401);
  const member=await first(db,"SELECT m.id FROM network_members m JOIN network_sessions s ON s.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE'",await hash(data.sessionToken),now);
  if(!member)return json({error:"Test session expired"},401);
- if(path==="/api/network-test/refresh"){const r=await refreshEnrollment(db,broker,member.id,now);return json({sandbox:true,...r});}
- if(path==="/api/network-test/cancel"){if(data.confirm!==true)return json({error:"Confirmation required"},400);return json({sandbox:true,...await cancelEnrollment(db,broker,member.id,now)});}
+ if(path==="/api/network-test/refresh"){
+  await processSandboxNetworkInbox(env,paypal);
+  const binding=await first(db,"SELECT provider_subscription_id FROM network_enrollments WHERE member_id=?",member.id);
+  const membership=await first(db,"SELECT status,access_until FROM network_memberships WHERE member_id=?",member.id);
+  const events=await first(db,"SELECT COUNT(*) AS n FROM network_verified_inbox WHERE status='RECONCILED' AND (resource_id=? OR subscription_hint=?)",binding?.provider_subscription_id||"",binding?.provider_subscription_id||"");
+  return json({sandbox:true,status:membership?.status||"WAITING_FOR_SIGNED_WEBHOOK",accessUntil:membership?.access_until||0,signedEventsReconciled:events?.n||0});
+ }
+ if(path==="/api/network-test/cancel"){
+  if(data.confirm!==true)return json({error:"Confirmation required"},400);
+  const row=await first(db,"SELECT provider_subscription_id,provider_plan_id,custom_id FROM network_enrollments WHERE member_id=?",member.id);
+  if(!row?.provider_subscription_id)throw Error("No subscription");
+  const binding={subscriptionId:row.provider_subscription_id,planId:row.provider_plan_id,customId:row.custom_id};
+  await broker.cancelSubscription(binding);
+  const read=await broker.readSubscription(binding);
+  // Do not refresh entitlement here: the signed callback and queue must perform the change.
+  return json({sandbox:true,cancellationConfirmed:["CANCELLED","EXPIRED"].includes(read.subscription?.status),waitingForSignedWebhook:true});
+ }
  if(path==="/api/network-test/chat"){
   const r=await networkRoute(new Request("https://internal.invalid/api/network/chat",{method:"POST",headers:{Origin:"https://brua1.com",Authorization:"Bearer "+data.sessionToken,"Content-Type":"application/json"},body:JSON.stringify({channel:"general",body:"Verified sandbox subscription QA message"})}),{NETWORK_DB:db,NETWORK_MEMBER_API_ENABLED:"true"});
   return json({sandbox:true,communityUnlocked:r.status===201},r.status);
  }
  return json({error:"Unknown sandbox operation"},404);
 }
-export function networkTestHtml(){return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BruA1 Music Network — PayPal Sandbox Test</title><style>body{background:#11151e;color:#f5f5f5;font:16px/1.6 system-ui;max-width:650px;margin:30px auto;padding:20px}input,button{font:inherit;padding:10px;margin:8px 0}button{background:#e5b66b;color:#17140e;border:0;border-radius:6px}label{display:block}pre{white-space:pre-wrap}</style><script defer src="/network-test.js"></script><h1>Music Network subscription test</h1><p><strong>SANDBOX ONLY. No real money or live membership.</strong> Use a PayPal sandbox personal buyer account, not your real PayPal account.</p><label>Private sandbox test key <input id="key" type="password" autocomplete="off"></label><label><input id="accept" type="checkbox"> I understand this is a $4.99 monthly sandbox subscription.</label><button id="start">Create test subscription</button><button id="verify">Verify sandbox payment</button><button id="chat">Test community access</button><button id="cancel">Cancel sandbox subscription</button><pre id="result" role="status">Ready.</pre></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}})}
+export function networkTestHtml(){return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BruA1 Music Network — PayPal Sandbox Test</title><style>body{background:#11151e;color:#f5f5f5;font:16px/1.6 system-ui;max-width:650px;margin:30px auto;padding:20px}input,button{font:inherit;padding:10px;margin:8px 0}button{background:#e5b66b;color:#17140e;border:0;border-radius:6px}label{display:block}pre{white-space:pre-wrap}</style><script defer src="/network-test.js"></script><h1>Music Network subscription test</h1><p><strong>SANDBOX ONLY. No real money or live membership.</strong> Use a PayPal sandbox personal buyer account, not your real PayPal account.</p><label>Private sandbox test key <input id="key" type="password" autocomplete="off"></label><label><input id="accept" type="checkbox"> I understand this is a $4.99 monthly sandbox subscription.</label><button id="start">Create test subscription</button><button id="verify">Check automatic webhook activation</button><button id="chat">Test community access</button><button id="cancel">Cancel sandbox subscription</button><pre id="result" role="status">Ready.</pre></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}})}
 export function networkTestJs(){return new Response(`"use strict";const el=id=>document.getElementById(id),result=el("result");let session=sessionStorage.getItem("brua1-sandbox-network")||"";async function send(action,extra={}){if(!el("key").value)throw Error("Enter the private sandbox test key.");const r=await fetch("/api/network-test/"+action,{method:"POST",headers:{Authorization:"Bearer "+el("key").value,"Content-Type":"application/json"},body:JSON.stringify({sessionToken:session,...extra})});const x=await r.json();if(!r.ok)throw Error(x.error||"Test failed");return x}function act(id,fn){el(id).addEventListener("click",async()=>{el(id).disabled=true;try{await fn()}catch(e){result.textContent=e.message}finally{el(id).disabled=false}})}act("start",async()=>{if(session)throw Error("Existing test session; verify or cancel it first.");if(!el("accept").checked)throw Error("Confirm test notice.");const x=await send("start",{sandboxAcknowledged:true});session=x.sessionToken;sessionStorage.setItem("brua1-sandbox-network",session);const u=new URL(x.approvalUrl);if(u.protocol!=="https:"||u.hostname!=="www.sandbox.paypal.com")throw Error("Invalid sandbox URL");location.assign(u.href)});act("verify",async()=>{const x=await send("refresh");result.textContent=JSON.stringify(x,null,2)});act("chat",async()=>{const x=await send("chat");result.textContent=x.communityUnlocked?"PASS: Verified sandbox member can post in chat.":"Community locked."});act("cancel",async()=>{if(!confirm("Cancel future sandbox renewals?"))return;const x=await send("cancel",{confirm:true});result.textContent=JSON.stringify(x,null,2)});`,{headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})}

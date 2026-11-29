@@ -1,4 +1,4 @@
-import {handleNetworkSandbox,networkTestHtml,networkTestJs} from "./network-test.mjs";
+import {handleNetworkSandbox,networkTestHtml,networkTestJs,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,ensureSandboxNetworkWebhook} from "./network-test.mjs";
 import {matrixHtml,matrixJs,handleMatrixApi} from "./sandbox-matrix.mjs";
 // BruA1 PayPal Checkout TEST-ONLY Worker. Never attach private-master R2 here.
 // Live payments and real audio downloads are deliberately not implemented.
@@ -257,10 +257,20 @@ async function downloadAudioDemo(env,raw){
 }
 
 export default {
+  async scheduled(_event,env){if(env.PAYPAL_ENVIRONMENT==="sandbox"&&env.ORDERS_DB)await processSandboxNetworkInbox(env,(p,m,b,k)=>paypal(env,p,m,b,k));},
   async fetch(request, env) {
     const url = new URL(request.url), path = url.pathname;
     if (path === "/health" && request.method === "GET")
       return json({ service: "brua1-checkout-sandbox", mode: "sandbox", livePayments: false, realAudioDelivery: false });
+    if(path==="/api/network-webhook"){
+      if(env.PAYPAL_ENVIRONMENT!=="sandbox"||url.origin!=="https://brua1-checkout-sandbox.a1productions0527.workers.dev")return json({error:"Sandbox only"},503);
+      try{return await receiveSandboxNetworkWebhook(env,request,(p,m,b,k)=>paypal(env,p,m,b,k));}catch{return json({error:"Webhook not accepted"},400);}
+    }
+    if(path==="/internal/network-webhook-setup"){
+      const nonce=env.NETWORK_SANDBOX_SETUP_NONCE||"",stamp=Number(nonce.slice(0,13));
+      if(request.method!=="POST"||env.PAYPAL_ENVIRONMENT!=="sandbox"||url.origin!=="https://brua1-checkout-sandbox.a1productions0527.workers.dev"||!/^\d{13}\.[a-f0-9]{64}$/.test(nonce)||stamp>Date.now()||Date.now()-stamp>600000||!sameSecret(request.headers.get("Authorization"),"Bearer "+nonce))return json({error:"Not authorized"},401);
+      try{return json(await ensureSandboxNetworkWebhook(env,(p,m,b,k)=>paypal(env,p,m,b,k)));}catch{return json({error:"Sandbox webhook setup failed"},502);}
+    }
     if (path === "/network-test" && request.method === "GET") return networkTestHtml();
     if (path === "/network-test.js" && request.method === "GET") return networkTestJs();
     if (path === "/test" && request.method === "GET") return htmlResponse();

@@ -7,6 +7,8 @@ on:
     paths:
       - "workers/brua1-checkout-sandbox/index.mjs"
       - "workers/brua1-checkout-sandbox/network-test.mjs"
+      - "workers/brua1-checkout-sandbox/wrangler.toml"
+      - "workers/brua1-music-network/reconcile-inbox.mjs"
       - "workers/brua1-music-network/schema.sql"
       - "workers/brua1-checkout-sandbox/sandbox-matrix.mjs"
       - "workers/brua1-checkout-sandbox/sandbox-skus.mjs"
@@ -44,7 +46,7 @@ jobs:
           node --check workers/brua1-checkout-sandbox/network-test.mjs
           node --check workers/brua1-checkout-sandbox/sandbox-matrix.mjs
           node --check workers/brua1-checkout-sandbox/sandbox-skus.mjs
-          node --test tests/checkout-sandbox.test.mjs tests/checkout-sandbox-matrix.test.mjs
+          node --test tests/checkout-sandbox.test.mjs tests/checkout-sandbox-matrix.test.mjs tests/network-enrollment.test.mjs tests/network-sandbox-webhook.test.mjs
           node --input-type=module -e "import {matrixSanityCheck} from './workers/brua1-checkout-sandbox/sandbox-matrix.mjs';const x=matrixSanityCheck();if(x.tracks!==36||x.variants!==108||x.held!==3||x.realMoney||x.masterAudio)process.exit(1)"
           grep -Fq 'https://api-m.sandbox.paypal.com' workers/brua1-checkout-sandbox/index.mjs
           ! grep -Fq 'https://api-m.paypal.com' workers/brua1-checkout-sandbox/index.mjs
@@ -94,3 +96,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 deploy --config workers/brua1-checkout-sandbox/wrangler.toml
+
+      - name: Register and independently read back sandbox subscription webhook
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          CONFIG=workers/brua1-checkout-sandbox/wrangler.toml
+          NONCE="$(date -u +%s%3N).$(openssl rand -hex 32)"
+          echo "::add-mask::$NONCE"
+          printf '%s' "$NONCE" | npx --yes wrangler@4 secret put NETWORK_SANDBOX_SETUP_NONCE --config "$CONFIG" >/dev/null
+          trap 'printf "y\\n" | npx --yes wrangler@4 secret delete NETWORK_SANDBOX_SETUP_NONCE --config "$CONFIG" >/dev/null' EXIT
+          for attempt in 1 2 3 4 5 6; do
+            RESULT="$(curl --silent --show-error --max-time 45 -X POST -H "Authorization: Bearer $NONCE" https://brua1-checkout-sandbox.a1productions0527.workers.dev/internal/network-webhook-setup)"
+            if ! grep -q 'Not authorized' <<<"$RESULT"; then break; fi
+            sleep 4
+          done
+          RESULT="$RESULT" python3 -c 'import json,os;x=json.loads(os.environ["RESULT"]);assert x.get("sandbox") is True and x.get("verified") is True and x.get("events")==10 and x.get("livePayments") is False;print("VERIFIED: ten sandbox subscription webhook events registered; no live money.")'
+          curl --fail --silent --show-error https://brua1-checkout-sandbox.a1productions0527.workers.dev/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x["mode"]=="sandbox" and not x["livePayments"] and not x["realAudioDelivery"]'
