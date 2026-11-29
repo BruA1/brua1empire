@@ -1,3 +1,4 @@
+import {probeZohoReceipt} from "../../fulfillment/zoho-receipts.mjs";
 import {checkProductionNetworkBinding,processProductionNetworkInbox} from "../../fulfillment/production-network-reconciliation.mjs";
 import {networkProviderOperation} from "../../fulfillment/network-paypal-broker.mjs";
 import {provisionNetworkPlans,auditActiveNetworkPlans} from "../../fulfillment/network-paypal-plans.mjs";
@@ -103,6 +104,13 @@ export default {
   },
   async fetch(request,env) {
     const url = new URL(request.url);
+    if(url.pathname==="/internal/verify-zoho-receipt"){
+      if(request.method!=="POST")return respond(405,{accepted:false,code:"METHOD_NOT_ALLOWED"});
+      const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
+      if(!verifyNonce(env.ZOHO_RECEIPT_VERIFY_NONCE,bearer))return respond(401,{accepted:false,code:"NOT_AUTHORIZED"});
+      try{const r=await probeZohoReceipt(env,"brua1-receipt-qa-"+bearer.slice(0,13));return respond(r.accepted?200:502,r);}
+      catch{return respond(502,{accepted:false,code:"ZOHO_PROBE_FAILED"});}
+    }
     if(url.pathname==="/internal/verify-storage")return probeStorage(request,env,false);
     if(url.pathname==="/internal/verify-live-oauth"){
       if(request.method!=="POST")return respond(405,{verified:false,code:"METHOD_NOT_ALLOWED"});
