@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import fs from "node:fs";
-import {ensureSandboxNetworkWebhook,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,handleNetworkSandbox,handleDailyRenewalSandbox} from "../workers/brua1-checkout-sandbox/network-test.mjs";
+import {ensureSandboxNetworkWebhook,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,handleNetworkSandbox,handleDailyRenewalSandbox,refreshExistingDailyRenewal} from "../workers/brua1-checkout-sandbox/network-test.mjs";
 import {NETWORK_EVENTS} from "../workers/brua1-music-network/reconcile-inbox.mjs";
 import {SUBSCRIPTION_EVENTS} from "../fulfillment/paypal-webhook-provision.mjs";
 const url="https://brua1-checkout-sandbox.a1productions0527.workers.dev/api/network-webhook";
@@ -154,6 +154,9 @@ test("daily renewal QA requires distinct signed settled payments and retains evi
   last=renewedAt;next=last+86400;transactions.push(payment("SECOND",last));
   assert.equal((await (await call()).json()).renewalVerified,false);
   signed("SECOND");
+  const automatic=await refreshExistingDailyRenewal(env,async(path,method="GET",body)=>{assert.equal(method,"GET");assert.equal(body,undefined);return paypal(path,method)});
+  assert.equal(automatic.renewalVerified,true);
+  assert.equal((await refreshExistingDailyRenewal(env,()=>{throw Error("No provider call after verified")})).state,"VERIFIED");
   const result=await (await call()).json();
   assert.equal(result.renewalVerified,true);assert.equal(result.completedPayments,2);assert.equal(result.signedPaymentEvents,2);assert.equal(result.renewalAccessUntil,next);
   assert.equal((await (await call()).json()).renewalVerified,true);
@@ -163,5 +166,16 @@ test("daily renewal QA requires distinct signed settled payments and retains evi
   assert.equal((await (await call("cancel",{confirm:true})).json()).cancellationConfirmed,true);assert.equal(cancelCalls,1);
   assert.equal((await (await call("cancel",{confirm:true})).json()).cancellationConfirmed,true);assert.equal(cancelCalls,1);
   await assert.rejects(handleDailyRenewalSandbox({env:{...env,PAYPAL_ENVIRONMENT:"live"},path:"/api/renewal-test/check",data:{},origin,paypal}),/Sandbox only/);
+ }finally{db.close();}
+});
+
+test("automatic renewal poll never initializes a subscription or touches live environment",async()=>{
+ const db=new DatabaseSync(":memory:");
+ try{
+ db.exec(fs.readFileSync("workers/brua1-checkout-sandbox/schema-matrix.sql","utf8"));
+ const env={PAYPAL_ENVIRONMENT:"sandbox",ORDERS_DB:adapter(db)};
+ const noCalls=()=>{throw Error("Unexpected provider call")};
+ assert.equal((await refreshExistingDailyRenewal(env,noCalls)).state,"NOT_STARTED");
+ await assert.rejects(refreshExistingDailyRenewal({...env,PAYPAL_ENVIRONMENT:"live"},noCalls),/Sandbox only/);
  }finally{db.close();}
 });
