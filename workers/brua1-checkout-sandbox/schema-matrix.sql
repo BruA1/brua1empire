@@ -24,3 +24,18 @@ CREATE TABLE IF NOT EXISTS matrix_receipt_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_brua1_matrix_paypal ON matrix_orders(paypal_order_id);
 CREATE INDEX IF NOT EXISTS idx_brua1_matrix_token_order ON matrix_receipt_tokens(order_id);
+
+-- Singleton, owner-key-only accelerated provider renewal QA. No community member
+-- or production enrollment is created. Finite daily sandbox plan, three cycles.
+CREATE TABLE IF NOT EXISTS network_daily_renewal_qa (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ request_id TEXT NOT NULL UNIQUE,
+ provider_plan_id TEXT NOT NULL,
+ provider_subscription_id TEXT UNIQUE,
+ approval_url TEXT,
+ created_at INTEGER NOT NULL,
+ first_transaction_id TEXT,
+ first_access_until INTEGER,
+ renewal_transaction_id TEXT,
+ renewal_access_until INTEGER
+);
