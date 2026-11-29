@@ -13,7 +13,8 @@ export async function sendZohoMail(env,{recipient,subject,text,reference,attachm
   body.attachments=[{mime_type:"text/plain",name:"BruA1-Licensing-Agreement.txt",content:btoa(binary)}];
  }
  const doFetch=transport??((url,options)=>fetch(url,options));
- let r;try{r=await doFetch(endpoint,{method:"POST",redirect:"error",headers:{Authorization:"Zoho-enczapikey "+key,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(body)});}catch{return {accepted:false,code:"ZOHO_NETWORK_UNCERTAIN"};}
+ let r;try{r=await doFetch(endpoint,{method:"POST",redirect:"manual",headers:{Authorization:"Zoho-enczapikey "+key,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(body)});}catch{return {accepted:false,code:"ZOHO_NETWORK_UNCERTAIN"};}
+ if(r.status>=300&&r.status<400)return {accepted:false,code:"ZOHO_REDIRECT_BLOCKED"};
  const data=await r.json().catch(()=>null);
  if(r.ok&&data?.message==="OK"&&Array.isArray(data.data)&&data.data.length===1&&data.data[0].code==="EM_104"&&typeof data.request_id==="string"&&data.request_id)return {accepted:true,code:"ZOHO_ACCEPTED"};
  const error=data?.error?.code||data?.code||data?.data?.error_code;
