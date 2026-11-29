@@ -33,6 +33,7 @@ const validConfig=config=>config?.enabled===true && config?.owner_signed_off===t
  * Internal-only trusted server call; not an HTTP endpoint.
  * Only returns token and audit metadata; it never exposes R2 object keys.
  */
+export class DownloadGrantUnavailable extends Error {}
 export async function issuePurchaseDownloadGrant({env,config,decision,licenseRecord,order,format,grantToken}) {
   if(!validConfig(config)||!env?.ORDERS_DB||!env?.INSTRUMENTAL_MASTERS)
     throw Error("Approved production fulfillment service not configured");
@@ -63,7 +64,8 @@ export async function issuePurchaseDownloadGrant({env,config,decision,licenseRec
       "INSERT INTO commerce_download_grants (token_hash,license_id,product_id,format,expires_at_epoch,max_downloads,download_count) SELECT ?,?,?,?,?,3,0 FROM commerce_orders o JOIN commerce_licenses l ON l.paypal_order_id=o.paypal_order_id WHERE o.paypal_order_id=? AND l.license_id=? AND o.status='COMPLETED' AND l.status='ISSUED' AND o.revoked_at IS NULL AND o.refunded_at IS NULL AND o.chargeback_at IS NULL ON CONFLICT(token_hash) DO NOTHING"
     ).bind(tokenHash,licenseRecord.license_id,order.product_id,format,expiry,order.paypal_order_id,licenseRecord.license_id).run();
     const saved=await env.ORDERS_DB.prepare("SELECT * FROM commerce_download_grants WHERE token_hash=?").bind(tokenHash).first();
-    if(!saved||saved.license_id!==licenseRecord.license_id||saved.product_id!==order.product_id||saved.format!==format||saved.revoked_at||saved.expires_at_epoch<=Math.floor(Date.now()/1000)||saved.download_count>=saved.max_downloads)throw Error("Grant unavailable or exhausted");
+    if(!saved||saved.license_id!==licenseRecord.license_id||saved.product_id!==order.product_id||saved.format!==format||saved.revoked_at)throw Error("Grant binding or authorization unavailable");
+    if(saved.expires_at_epoch<=Math.floor(Date.now()/1000)||saved.download_count>=saved.max_downloads)throw new DownloadGrantUnavailable("Grant expired or exhausted");
     return Object.freeze({token,expires_at_epoch:saved.expires_at_epoch,max_downloads:saved.max_downloads,format,license_id:licenseRecord.license_id,delivery_mode:"PRIVATE_R2_PROXY",no_public_object_url:true});
   }
   await env.ORDERS_DB.prepare(
