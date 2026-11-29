@@ -78,7 +78,7 @@ jobs:
       - name: Verify live checkout Worker is hard-locked and contains no secrets
         run: |
           node --check workers/brua1-checkout-production/index.mjs
-          node --test tests/zoho-receipts.test.mjs tests/live-paypal-credential-holder.test.mjs tests/live-paypal-oauth-probe.test.mjs tests/storage-probe.test.mjs tests/production-checkout-routes.test.mjs tests/production-checkout-service.test.mjs tests/production-checkout-ledger.integration.test.mjs tests/paypal-webhook-provision.test.mjs tests/paypal-merchant-probe.test.mjs tests/private-audio-header.test.mjs tests/network-paypal-plans.test.mjs
+          node --test tests/zoho-receipts.test.mjs tests/live-paypal-credential-holder.test.mjs tests/live-paypal-oauth-probe.test.mjs tests/storage-probe.test.mjs tests/production-checkout-routes.test.mjs tests/production-checkout-service.test.mjs tests/production-checkout-ledger.integration.test.mjs tests/paypal-webhook-provision.test.mjs tests/paypal-merchant-probe.test.mjs tests/private-audio-header.test.mjs tests/pilot-delivery-probe.test.mjs tests/network-paypal-plans.test.mjs
           ! grep -Eq '^\[\[(d1_databases|r2_buckets)\]\]|^route\s*=' workers/brua1-checkout-production/wrangler.toml
           grep -Fq 'CHECKOUT_ROUTES_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
           grep -Fq 'LIVE_CHECKOUT_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
@@ -207,6 +207,8 @@ jobs:
           # Record technical evidence for only the first pilot while all sales locks remain closed.
           PILOT="$(curl --silent --show-error --fail-with-body --max-time 100 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/verify-pilot-private-storage")"
           PILOT="$PILOT" python3 -c 'import os,json; x=json.loads(os.environ["PILOT"]); assert x["verified"] and x["files"]==2 and x["storageQaRecorded"] and not x["paymentsEnabled"] and not x["deliveryEnabled"]; print("VERIFIED: full pilot MP3/WAV reads and content hashes recorded; rights, listening, tax and delivery release flags unchanged.")'
+          DELIVERY="$(curl --silent --show-error --fail-with-body --max-time 100 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/probe-pilot-delivery")"
+          DELIVERY="$DELIVERY" python3 -c 'import os,json; x=json.loads(os.environ["DELIVERY"]); assert x["verified"] and x["files"]==2 and not x["productionOrdersWritten"] and not x["livePaymentTested"] and not x["publicDeliveryEnabled"]; print("VERIFIED: both actual private pilot files passed the licensed streaming engine with isolated synthetic entitlement. No live customer purchase tested.")'
           rm -f "$RUNNER_TEMP/network-plan-mappings.json"
 
       - name: Confirm founding beta still operational and billing remains disabled
