@@ -35,3 +35,20 @@ test('explicit alternate production origin still requires valid owner JWT and re
  assert.equal((await route(req('/',valid,'GET',host),envBase,opts)).status,404);
  assert.equal((await route(req('/',valid,'GET','https://other.workers.dev'),{...envBase,OWNER_ADMIN_ORIGIN:'https://other.workers.dev'},opts)).status,404);
 });
+
+test('pinned identity mode accepts only the signed issuer, audience and owner identity',async()=>{
+ const digest=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))),x=>x.toString(16).padStart(2,'0')).join('');
+ const host='https://brua1-owner-admin.fixture.workers.dev';
+ const pinEnv={OWNER_ADMIN_ORIGIN:host,OWNER_ACCESS_ISSUER_SHA256:await digest(issuer),OWNER_ACCESS_AUD_SHA256:await digest(aud),OWNER_EMAIL_SHA256:await digest(email)};
+ assert.equal((await route(req('/',valid,'GET',host),pinEnv,opts)).status,200);
+ for(const claim of [{iss:'https://another.cloudflareaccess.com'},{aud:['b'.repeat(64)]},{email:'other@example.invalid'},{exp:now-1},{type:'org'}]){
+  assert.equal((await route(req('/',await token(claim),'GET',host),pinEnv,{...opts,transport:async()=>{throw Error('must not fetch')}})).status,403);
+ }
+ assert.equal((await route(req('/','','GET',host),pinEnv,opts)).status,403);
+ assert.equal((await route(req('/',valid,'GET',host),{...pinEnv,OWNER_EMAIL_SHA256:undefined},opts)).status,403);
+ assert.equal((await route(req('/',valid,'GET',host),{...pinEnv,OWNER_ACCESS_AUD_SHA256:'0'.repeat(64)},opts)).status,403);
+ const parts=valid.split('.');parts[1]=encode({iss:issuer,aud:[aud],sub:'forged',email,type:'app',iat:now-10,exp:now+300});
+ assert.equal((await route(req('/',parts.join('.'),'GET',host),pinEnv,opts)).status,403);
+ assert.equal((await route(req('/api/members',valid,'POST',host),pinEnv,opts)).status,405);
+ assert.equal((await route(req('/',valid,'GET','https://another.workers.dev'),pinEnv,opts)).status,404);
+});
