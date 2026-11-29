@@ -1,0 +1,116 @@
+name: BruA1 public navigation audit (read-only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-public-navigation.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect public pages and non-book link destinations without submitting forms
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures,json,re,subprocess,html,urllib.parse as u
+          from html.parser import HTMLParser
+          from pathlib import Path
+          pages=['index.html','instrumentals.html','services.html','music-network.html','founding-members.html','membership-terms.html','fl-studio-resources.html','fl-studio-shortcuts.html','fl-studio-beginners-guide.html','fl-studio-mixing-guide.html','learning-center.html','shop.html','books.html']
+          base='https://brua1.com/'
+          class Page(HTMLParser):
+              def __init__(self,body):
+                  super().__init__(); self.ids=set(); self.links=[]; self.buttons=[]; self.a=None; self.b=None; self.title=''; self.intitle=False; self.feed(body)
+              def handle_starttag(self,t,attrs):
+                  a=dict(attrs)
+                  if a.get('id'): self.ids.add(a['id'])
+                  if t=='title': self.intitle=True
+                  if t=='a' and a.get('href'): self.a=[a['href'],'']
+                  if t=='button': self.b=[a.get('id',''),'', 'disabled' in a, 'hidden' in a]
+              def handle_data(self,d):
+                  if self.a: self.a[1]+=d
+                  if self.b: self.b[1]+=d
+                  if self.intitle: self.title+=d
+              def handle_endtag(self,t):
+                  if t=='title': self.intitle=False
+                  if t=='a' and self.a: self.links.append(self.a); self.a=None
+                  if t=='button' and self.b: self.buttons.append(self.b); self.b=None
+          def get(url):
+              try:
+                  r=subprocess.run(['curl','--silent','--show-error','--location','--max-redirs','5','--max-time','12','--proto','=https','--proto-redir','=https','--user-agent','Mozilla/5.0 (compatible; BruA1-Website-QA/1.0)','--write-out','\\n%{http_code} %{url_effective}',url],capture_output=True,text=True,errors='replace',timeout=15)
+                  body,meta=r.stdout.rsplit('\n',1); status,final=meta.split(' ',1)
+                  return int(status),final,body
+              except Exception: return 0,url,''
+          def source(p): return Path(p).read_text()
+          book_urls={link for link,label in Page(source('books.html')).links if re.search(r'amazon\\.com/dp/|link\\.amazon/|amzn\\.to/',link)}
+          # Explicitly skip all book shopping links wherever reused.
+          catalog={}; failures=[]; uncertain=[]; external={}; internal=[]; contact=[]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              for p,(code,final,body) in zip(pages,pool.map(get,[base+('' if p=='index.html' else p) for p in pages])):
+                  print('PAGE',p,code,final,flush=True)
+                  if code!=200 or u.urlsplit(final).hostname not in ('brua1.com','www.brua1.com'):
+                      failures.append(('PAGE',p,code,final)); continue
+                  catalog[p]=Page(body)
+                  # Source and live page must have actual navigation; a generic soft 404 is not a pass.
+                  if not catalog[p].links or not catalog[p].title: failures.append(('PAGE_CONTENT',p,code,final))
+          def localpage(path):
+              p=path.strip('/') or 'index.html'
+              return p if p.endswith('.html') else p+'.html'
+          for p,page in catalog.items():
+              for raw,label in page.links:
+                  label=' '.join(label.split())[:100]
+                  if raw in book_urls: continue
+                  if raw.startswith(('mailto:','tel:')): contact.append((p,label,raw)); continue
+                  dest=u.urljoin(base+p,raw); parsed=u.urlsplit(dest)
+                  if parsed.hostname in ('brua1.com','www.brua1.com'):
+                      q=localpage(parsed.path)
+                      good=q in catalog and (not parsed.fragment or u.unquote(parsed.fragment) in catalog[q].ids)
+                      internal.append((p,label,raw,good))
+                      if not good: failures.append(('INTERNAL',p,label,raw))
+                  elif parsed.scheme=='https' and parsed.hostname in ('www.youtube.com','youtube.com','www.facebook.com','facebook.com','www.amazon.com','amazon.com','link.amazon','amzn.to','www.image-line.com','image-line.com','www.paypal.com','paypal.com'):
+                      external.setdefault(dest,[]).append((p,label))
+                  else: uncertain.append(('UNSUPPORTED_EXTERNAL',p,label,raw))
+          def check(item):
+              url,origins=item
+              host=u.urlsplit(url).hostname
+              # Avoid signing in or any account mutation; PayPal link is navigation only.
+              code,final,body=get(url); parsed=u.urlsplit(final); title=Page(body[:2000000]).title.strip()[:140]
+              if code in (404,410): result='NOT_FOUND'
+              elif code!=200 or re.search(r'captcha|robot check|access denied|just a moment|sorry, something went wrong',title,re.I): result='UNVERIFIED_HTTP'
+              elif re.search(r'/login|/signin|/ap/signin|/checkpoint|consent\\.',final,re.I): result='LOGIN_OR_CONSENT'
+              elif host in ('link.amazon','amzn.to') and not re.search(r'/dp/[A-Z0-9]{10}|/gp/product/[A-Z0-9]{10}',parsed.path): result='UNEXPECTED_AFFILIATE_DESTINATION'
+              elif 'youtube.com' in host:
+                  match=re.search(r'(?:[?&]v=|/shorts/)([A-Za-z0-9_-]{11})',url)
+                  if match:
+                      # oEmbed can establish the actual video title independent of generic YouTube page responses.
+                      oc,of,ob=get('https://www.youtube.com/oembed?'+u.urlencode({'url':'https://www.youtube.com/watch?v='+match[1],'format':'json'}))
+                      try: yt=json.loads(ob); title=str(yt.get('title',''))[:140]; result='VIDEO_TITLE_CONFIRMED' if oc==200 and title else 'VIDEO_UNVERIFIED'
+                      except Exception: result='VIDEO_UNVERIFIED'
+                  else:
+                      ids=set(re.findall(r'<meta[^>]+itemprop="channelId"[^>]+content="(UC[A-Za-z0-9_-]{22})"',body))
+                      result='CHANNEL_MATCH' if ids=={'UCAc1f8J3Tk9b0hnY11iK5rQ'} else 'CHANNEL_ID_UNVERIFIED'
+              else: result='REACHABLE_CONTENT_NOT_FULLY_VERIFIED'
+              return {'status':result,'http':code,'url':url,'final':final,'title':title,'origins':origins}
+          results=[]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              for r in pool.map(check,external.items()):
+                  results.append(r)
+                  print('EXTERNAL',r['status'],r['http'],r['url'],'=>',r['final'],'TITLE',r['title'],flush=True)
+          print('TOTAL pages',len(catalog),'internal links',len(internal),'internal failures',sum(not x[3] for x in internal),'external destinations',len(results),'contact links',len(contact),flush=True)
+          for f in failures: print('FAIL',f,flush=True)
+          report={'pages':list(catalog),'internal':internal,'external':results,'contact':contact,'failures':failures,'unverified':uncertain,'scope':'Read-only anonymous public GET; no JavaScript browser execution, login, purchase, or message submission.'}
+          Path('navigation-audit.json').write_text(json.dumps(report,indent=2))
+          with open(__import__('os').environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              print('# BruA1 public navigation audit',file=out)
+              print(f'{len(catalog)} pages, {len(internal)} internal links, {len(results)} unique external destinations, {len(contact)} email/telephone links; book purchase links excluded.',file=out)
+              for f in failures: print('Internal/page failure:',str(f),file=out)
+              print('External HTTP 200 alone is not a content or identity verification. No forms submitted.',file=out)
+              for r in results: print('-',r['status'],r['http'],r['url'], '→',r['final'],r['title'],file=out)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: navigation-audit
+          path: navigation-audit.json
+          retention-days: 14
