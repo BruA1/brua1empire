@@ -287,5 +287,24 @@ export async function handleDailyRenewalSandbox({env,path,data,origin,paypal}){
  row=await dailyRow(db);
  return json({sandbox:true,providerStatus:sub.status,completedPayments:paid.length,signedPaymentEvents:signed.length,firstPaymentVerified:!!row.first_transaction_id,firstAccessUntil:row.first_access_until,renewalVerified:!!row.renewal_transaction_id,renewalAccessUntil:row.renewal_access_until,diagnostic:d.reason,nextBillingTime:sub.billing_info?.next_billing_time||null});
 }
+
+ // Poll only the already-authorized finite sandbox subscription. No provider
+ // creation, cancellation, refund, charge or production entitlement mutation.
+export async function refreshExistingDailyRenewal(env,paypal){
+ sandboxOnly(env);
+ const row=await dailyRow(env.ORDERS_DB);
+ if(!row?.provider_subscription_id)return {sandbox:true,state:"NOT_STARTED",renewalVerified:false};
+ if(row.renewal_transaction_id&&row.renewal_access_until>row.first_access_until)return {sandbox:true,state:"VERIFIED",renewalVerified:true};
+ if(Math.floor(Date.now()/1000)-row.created_at>7*86400)return {sandbox:true,state:"WINDOW_CLOSED",renewalVerified:false};
+ const readOnly=async(path,method="GET",body,key)=>{
+  if(method!=="GET"||body!==undefined||key!==undefined)throw Error("Renewal poll is read-only at provider");
+  return paypal(path,method);
+ };
+ const response=await handleDailyRenewalSandbox({env,path:"/api/renewal-test/check",data:{},origin:dailyOrigin,paypal:readOnly});
+ if(!response.ok)throw Error("Sandbox renewal check unavailable");
+ const result=await response.json();
+ return {sandbox:true,state:result.renewalVerified?"VERIFIED":(["CANCELLED","EXPIRED"].includes(result.providerStatus)?"ENDED":"PENDING"),firstPaymentVerified:result.firstPaymentVerified===true,renewalVerified:result.renewalVerified===true};
+}
+
 export function dailyTestHtml(){return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BruA1 recurring payment QA</title><style>body{background:#11151e;color:#f5f5f5;font:16px/1.6 system-ui;max-width:650px;margin:30px auto;padding:20px}input,button{font:inherit;padding:10px;margin:8px 0}button{background:#e5b66b;color:#17140e;border:0;border-radius:6px}label{display:block}pre{white-space:pre-wrap}</style><script defer src="/renewal-test.js"></script><h1>Daily recurring payment QA</h1><p><strong>SANDBOX ONLY — no real money.</strong> Separate $4.99 daily plan, maximum three test payments. No production membership or existing plan changes. Use the sandbox buyer account.</p><p>Check the first payment immediately after approval. Check again after the next scheduled daily payment. The server saves evidence; closing the tab does not lose it.</p><label>Private sandbox test key <input id="key" type="password" autocomplete="off"></label><label><input id="accept" type="checkbox"> I authorize this finite daily sandbox test.</label><button id="start">Create daily test subscription</button><button id="check">Check first payment / renewal</button><button id="cancel">Cancel daily test</button><pre id="result" role="status">Ready.</pre></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
 export function dailyTestJs(){return new Response(`"use strict";const el=id=>document.getElementById(id);async function send(action,data={}){if(!el("key").value)throw Error("Enter private test key.");const r=await fetch("/api/renewal-test/"+action,{method:"POST",headers:{Authorization:"Bearer "+el("key").value,"Content-Type":"application/json"},body:JSON.stringify(data)});const x=await r.json();if(!r.ok)throw Error(x.error||"Test unavailable");return x}function act(id,fn){el(id).addEventListener("click",async()=>{el(id).disabled=true;try{await fn()}catch(e){el("result").textContent=e.message}finally{el(id).disabled=false}})}act("start",async()=>{if(!el("accept").checked)throw Error("Confirm sandbox test.");const x=await send("start",{sandboxAcknowledged:true});const u=new URL(x.approvalUrl);if(u.origin!=="https://www.sandbox.paypal.com")throw Error("Wrong sandbox URL");location.assign(u.href)});act("check",async()=>{el("result").textContent=JSON.stringify(await send("check"),null,2)});act("cancel",async()=>{if(confirm("Stop remaining daily sandbox payments?"))el("result").textContent=JSON.stringify(await send("cancel",{confirm:true}),null,2)});`,{headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
