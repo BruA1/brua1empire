@@ -45,3 +45,19 @@ test("configuration cannot bind D1, R2 or production domain / enable payment",()
  assert(!/^route\s*=/m.test(s));
  assert(!/^PAYPAL_CLIENT_(ID|SECRET)\s*=/m.test(s));
 });
+
+
+test("active plan audit endpoint requires fresh operator key and locked delivery",async()=>{
+ const nonce=String(Date.now())+"."+"a".repeat(64);
+ const env={PAYPAL_VERIFY_NONCE:nonce,LICENSE_ISSUANCE_ENABLED:"false",REAL_AUDIO_DELIVERY_ENABLED:"false"};
+ const url=origin+"/internal/audit-active-network-plans";
+ let calls=0;const previous=globalThis.fetch;
+ globalThis.fetch=async()=>{calls++;throw Error("provider must not be called");};
+ try{
+  assert.equal((await worker.fetch(new Request(url),env)).status,405);
+  assert.equal((await worker.fetch(new Request(url,{method:"POST",body:"[]"}),env)).status,401);
+  assert.equal((await worker.fetch(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+nonce},body:"[]"}),{...env,REAL_AUDIO_DELIVERY_ENABLED:"true"})).status,503);
+  assert.equal((await worker.fetch(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+nonce},body:"[]"}),env)).status,502);
+  assert.equal(calls,0);
+ }finally{globalThis.fetch=previous;}
+});

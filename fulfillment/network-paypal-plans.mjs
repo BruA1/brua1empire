@@ -63,3 +63,35 @@ export async function provisionNetworkPlans(env,transport=fetch){
  }
  return {verified:true,productId:PRODUCT,plans:results,enrollmentEnabled:false,chargesCreated:false};
 }
+
+
+/** Read only the exact existing D1 plan mappings. Never provision or activate a plan. */
+export async function auditActiveNetworkPlans(env,mappings,transport=fetch){
+ if(env.PAYPAL_ENVIRONMENT!=="live"||env.LIVE_CHECKOUT_ENABLED!=="false"||env.CHECKOUT_ROUTES_ENABLED!=="false"||env.NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED!=="false"||!env.PAYPAL_CLIENT_ID||!env.PAYPAL_CLIENT_SECRET)throw Error("Prelaunch lock required");
+ if(!Array.isArray(mappings)||mappings.length!==2||new Set(mappings.map(m=>m?.provider_plan_id)).size!==2)throw Error("Exact two distinct plan mappings required");
+ for(const spec of PLANS){
+  const rows=mappings.filter(m=>m?.cycle===spec.key),m=rows[0];
+  if(rows.length!==1||!/^P-[A-Z0-9]{24}$/.test(m.provider_plan_id||"")||m.currency!=="USD"||m.price_cents!==Math.round(Number(spec.amount)*100)||m.enrollment_enabled!==0)throw Error("Locked plan mapping mismatch");
+ }
+ const auth=await transport(BASE+"/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(env.PAYPAL_CLIENT_ID+":"+env.PAYPAL_CLIENT_SECRET),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});
+ if(!auth.ok)throw Error("Provider authentication failed");
+ const token=(await auth.json()).access_token;if(typeof token!=="string"||!token)throw Error("Provider authentication failed");
+ async function get(path){
+  const r=await transport(BASE+path,{method:"GET",headers:{Authorization:"Bearer "+token,Accept:"application/json"}});
+  if(!r.ok)throw Error("Provider readback failed");
+  return r.json();
+ }
+ let productId;const plans=[];
+ for(const spec of PLANS){
+  const id=mappings.find(m=>m.cycle===spec.key).provider_plan_id;
+  const p=await get("/v1/billing/plans/"+id);
+  if(p.id!==id)throw Error("Mapped plan ID mismatch");
+  verifyPlan(p,spec,p.product_id,["ACTIVE"]);
+  if(productId&&productId!==p.product_id)throw Error("Plans belong to different products");
+  productId=p.product_id;
+  plans.push({key:spec.key,id,status:p.status,amount:spec.amount,unit:spec.unit,taxPercentage:p.taxes?.percentage??null,taxInclusive:p.taxes?.inclusive??null});
+ }
+ const product=await get("/v1/catalogs/products/"+productId);
+ if(product.id!==productId||product.name!==NAME||product.type!=="SERVICE")throw Error("Wrong product");
+ return {verified:true,productId,plans,enrollmentEnabled:false,chargesCreated:false};
+}
