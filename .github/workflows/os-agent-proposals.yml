@@ -1,0 +1,72 @@
+name: BruA1 OS isolated coding proposals
+on:
+  pull_request:
+    paths:
+      - 'scripts/os-agent-proposal.py'
+      - '.github/workflows/os-agent-proposals.yml'
+  workflow_dispatch:
+    inputs:
+      role:
+        description: 'Agent role'
+        type: choice
+        options: [website_admin, boss]
+        default: website_admin
+      task:
+        description: 'Dashboard-only task; no credentials or member data'
+        required: true
+        type: string
+      mode:
+        description: 'Dry run (no AI charges), or individually authorized model proposal'
+        type: choice
+        options: [dry-run, model-proposal]
+        default: dry-run
+permissions:
+  contents: read
+concurrency:
+  group: brua1-os-proposal-runner
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/os-agent-proposal.py --self-test
+      - name: Exercise both roles on actual source, without paid inference
+        env:
+          OS_AGENT_TASK: "Review dashboard-only command integration"
+        run: |
+          python3 scripts/os-agent-proposal.py --role website_admin --mode dry-run
+          python3 scripts/os-agent-proposal.py --role boss --mode dry-run
+          test ! -s os-agent-output/proposal.diff
+  propose:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run zero-spend dry run
+        if: inputs.mode == 'dry-run'
+        env:
+          OS_AGENT_TASK: ${{ inputs.task }}
+          OS_AGENT_ROLE: ${{ inputs.role }}
+        run: python3 scripts/os-agent-proposal.py --role "$OS_AGENT_ROLE" --mode dry-run
+      - name: Run individually requested model proposal (no source execution)
+        if: inputs.mode == 'model-proposal'
+        env:
+          OS_AGENT_TASK: ${{ inputs.task }}
+          OS_AGENT_ROLE: ${{ inputs.role }}
+          OS_AGENT_MODE: ${{ inputs.mode }}
+          OS_AGENT_PAID_ENABLED: ${{ vars.OS_AGENT_PAID_ENABLED }}
+          OS_AGENT_OPENAI_API_KEY: ${{ secrets.OS_AGENT_OPENAI_API_KEY }}
+        run: python3 scripts/os-agent-proposal.py --role "$OS_AGENT_ROLE" --mode "$OS_AGENT_MODE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: os-code-proposal
+          path: os-agent-output/
+          retention-days: 7
