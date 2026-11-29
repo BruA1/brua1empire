@@ -66,3 +66,44 @@ test('executive hub preserves live membership and labels external feeds accurate
  assert.equal((await route(req('/',''),envBase,opts)).status,403);
  assert.equal((await route(req('/',await token({email:'other@example.invalid'})),envBase,opts)).status,403);
 });
+
+
+const commandSchema=await readFile(new URL('../workers/brua1-owner-admin/commands-schema.sql',import.meta.url),'utf8');
+function commandFixture(t){
+ const db=fixture(t);db.exec(commandSchema);
+ const binding={prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}}}}};
+ return {db,env:{...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'}};
+}
+const sample=()=>({recipient:'boss',action:'dashboard_review',instructions:'Inspect dashboard navigation.',requestId:crypto.randomUUID()});
+function submit(body,origin='https://admin.brua1.com',jwt=valid){return new Request('https://admin.brua1.com/api/commands',{method:'POST',headers:{'Cf-Access-Jwt-Assertion':jwt,'Content-Type':'application/json',Origin:origin},body:JSON.stringify(body)})}
+test('commands reject unauthorized, cross-origin, disabled and absent storage',async t=>{
+ const {db,env}=commandFixture(t);
+ for(const [request,config,status] of [[submit(sample(),'https://admin.brua1.com',''),env,403],[submit(sample(),'https://evil.example'),env,403],[submit(sample()),{...env,OS_COMMANDS_ENABLED:'false'},503],[submit(sample()),{...env,COMMAND_DB:undefined},503],[submit(sample()),{...env,NETWORK_DB:env.COMMAND_DB},503],[req('/api/commands',valid,'GET','https://admin.brua1.com',{'Sec-Fetch-Site':'cross-site'}),env,403]])assert.equal((await route(request,config,opts)).status,status);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_commands').get().n,0);
+});
+test('invalid scope, credentials, malformed inputs and oversized messages rejected',async t=>{
+ const {db,env}=commandFixture(t);
+ for(const invalid of [{recipient:'public'},{action:'shell'},{instructions:''},{instructions:'a'.repeat(2001)},{instructions:'password: dummysecret'},{requestId:'bad'},{extra:true}]){
+  assert.equal((await route(submit({...sample(),...invalid}),env,opts)).status,400);
+ }
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_commands').get().n,0);
+});
+test('owner queues and reads back exactly one audited command; retries idempotent and conflicts rejected',async t=>{
+ const {db,env}=commandFixture(t),body=sample();
+ const responses=await Promise.all([route(submit(body),env,opts),route(submit(body),env,opts)]);
+ for(const r of responses)assert.equal(r.status,202);
+ const [a,b]=await Promise.all(responses.map(r=>r.json()));assert.deepEqual(a,b);assert.equal(a.status,'queued');
+ assert.equal((await route(submit({...body,instructions:'Different'}),env,opts)).status,409);
+ const row=await (await route(req('/api/commands/'+a.id),env,opts)).json();assert.equal(row.instructions,body.instructions);assert.equal(row.status,'queued');
+ const list=await (await route(req('/api/commands?limit=1'),env,opts)).json();assert.equal(list.commands.length,1);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_command_events').get().n,1);
+ assert.equal((await route(req('/api/commands?limit=51'),env,opts)).status,400);
+});
+test('command submission rate is bounded and existing request retries remain available',async t=>{
+ const {db,env}=commandFixture(t),body=sample();
+ assert.equal((await route(submit(body),env,opts)).status,202);
+ for(let i=0;i<9;i++)assert.equal((await route(submit(sample()),env,opts)).status,202);
+ assert.equal((await route(submit(sample()),env,opts)).status,429);
+ assert.equal((await route(submit(body),env,opts)).status,202);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_commands').get().n,10);
+});

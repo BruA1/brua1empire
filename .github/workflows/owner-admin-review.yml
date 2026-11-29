@@ -4,6 +4,7 @@ on:
     paths:
       - 'workers/brua1-owner-admin/**'
       - 'tests/owner-admin.test.mjs'
+      - 'scripts/activate-owner-admin.py'
       - 'workers/brua1-music-network/schema.sql'
       - '.github/workflows/owner-admin-review.yml'
   push:
@@ -24,3 +25,4 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/owner-admin.test.mjs
+      - run: python3 -m py_compile scripts/activate-owner-admin.py

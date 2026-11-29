@@ -35,7 +35,12 @@ def d1(b):
 ob=[b for b in settings["bindings"] if b.get("name")=="NETWORK_DB" and b.get("type")=="d1"]
 nb=[b for b in network["bindings"] if b.get("name")=="NETWORK_DB" and b.get("type")=="d1"]
 require(len(ob)==len(nb)==1 and d1(ob[0])==d1(nb[0]) and re.fullmatch(r"[a-f0-9-]{36}",d1(ob[0]) or ""),"Existing database binding mismatch")
-require(all(b.get("name") in {"NETWORK_DB","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256"} for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
+# Dedicated production command DB; never bind the membership or order DB as COMMAND_DB.
+command_id="321e8504-d46b-4f63-b657-67dc49de0683"
+require(command_id!=d1(ob[0]),"Command database must be isolated")
+existing_commands=[b for b in settings["bindings"] if b.get("name")=="COMMAND_DB"]
+require(not existing_commands or (len(existing_commands)==1 and existing_commands[0].get("type")=="d1" and d1(existing_commands[0])==command_id),"Existing command binding mismatch")
+require(all(b.get("name") in {"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256"} for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
 require(all(b.get("type")!="secret_text" for b in settings["bindings"]),"Existing secret configuration requires manual preservation")
 sub=get("/workers/subdomain")["subdomain"]
 require(re.fullmatch(r"[a-z0-9-]+",sub),"Invalid account subdomain")
@@ -72,8 +77,9 @@ root=pathlib.Path("workers/brua1-owner-admin")
 template=(root/"wrangler.toml.example").read_text()
 require(template.count("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID")==1 and 'workers_dev = false' in template and 'preview_urls = false' in template,"Unexpected template")
 conf=template.replace("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID",d1(ob[0])).replace("workers_dev = false","workers_dev = true")
+conf+='\n[[d1_databases]]\nbinding = "COMMAND_DB"\ndatabase_name = "brua1-os-commands"\ndatabase_id = "'+command_id+'"\n'
 conf+="\n[vars]\n"
-for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin}.items():
+for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true"}.items():
     conf+=k+" = "+json.dumps(v)+"\n"
 # Wrangler prints variable values; keep its output out of public CI logs.
 p=root/"wrangler.activate.toml"
@@ -87,8 +93,12 @@ finally:
 # Confirm configuration readback before reporting deployment success.
 new=get(path+"/settings")
 stored={b.get("name"):b.get("text") for b in new["bindings"] if b.get("type")=="plain_text"}
-require(all(stored.get(k)==v for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin}.items()),"Identity binding readback mismatch")
+require(all(stored.get(k)==v for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true"}.items()),"Identity or command flag readback mismatch")
+for name,expected in (("NETWORK_DB",d1(ob[0])),("COMMAND_DB",command_id)):
+    found=[b for b in new["bindings"] if b.get("name")==name and b.get("type")=="d1"]
+    require(len(found)==1 and d1(found[0])==expected,"Database binding readback mismatch: "+name)
+print("Verified isolated COMMAND_DB binding and enabled owner-only command API.")
 print("Owner Worker deployed with exact identity pins and existing database binding.")
-for suffix in ("/","/api/members"):
+for suffix in ("/","/api/members","/api/commands"):
     print("Unauthenticated check "+suffix+": "+gate(suffix))
 print("Unauthenticated requests denied. Interactive owner login still required; Access inventory not independently verified.")
