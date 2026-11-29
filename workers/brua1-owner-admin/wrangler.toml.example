@@ -1,0 +1,15 @@
+# Copy to a reviewed deployment config only after validating the existing database ID.
+name = "brua1-owner-admin"
+main = "index.mjs"
+compatibility_date = "2026-11-28"
+workers_dev = false
+preview_urls = false
+keep_vars = true
+
+[[d1_databases]]
+binding = "NETWORK_DB"
+database_name = "brua1-music-network"
+database_id = "REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID"
+
+# Configure OWNER_ACCESS_ISSUER, OWNER_ACCESS_AUD and OWNER_EMAIL in the dashboard.
+# Add admin.brua1.com as a Custom Domain only after its Access policy is ready.
