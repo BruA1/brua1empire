@@ -216,7 +216,7 @@ jobs:
           curl --fail --silent --show-error https://brua1-music-network.a1productions0527.workers.dev/health | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["databaseReady"] and x["brokerConnected"] and x["memberApiEnabled"] and x["publicBetaEnabled"] and not x["billingEnabled"]; print("VERIFIED: founding beta remains available; paid enrollment disabled.")'
 
       - name: Send exactly one synthetic receipt to BruA1 support
-        if: startsWith(github.event.head_commit.message, 'Fix Zoho Worker fetch and send unique owner test')
+        if: startsWith(github.event.head_commit.message, 'Fix Cloudflare redirect mode for Zoho receipt probe')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
