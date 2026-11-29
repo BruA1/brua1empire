@@ -178,6 +178,10 @@ jobs:
           # Reuse the exact D1 mappings verified before deployment; SELECT only.
           AUDIT="$(curl --silent --show-error --fail-with-body --max-time 45 -X POST -H "Authorization: Bearer $PROBE_TOKEN" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/network-plan-mappings.json" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/audit-active-network-plans")"
           AUDIT="$AUDIT" python3 -c 'import json,os; x=json.loads(os.environ["AUDIT"]); assert x.get("verified") is True and x.get("enrollmentEnabled") is False and x.get("chargesCreated") is False; w=x["webhook"]; assert w["verified"] is True and w["commerceEventsPreserved"] is True and w["webhookChanged"] is False; print("Subscription webhook events still missing:", w["missingSubscriptionEvents"]); p=x["plans"]; assert len(p)==2 and all(y["status"]=="ACTIVE" for y in p); assert {y["key"]:y["amount"] for y in p}=={"monthly":"4.99","annual":"49.99"}; print("VERIFIED: existing active PayPal plans match locked membership mappings; no charge or plan creation. Tax fields reported, not approved:", [(y["key"],y["taxPercentage"],y["taxInclusive"]) for y in p])'
+          # Extend only the verified existing webhook; retain all original commerce events.
+          # No subscription creation, no charges, no entitlement writes.
+          COVERAGE="$(curl --silent --show-error --fail-with-body --max-time 60 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/extend-network-webhook")"
+          COVERAGE="$COVERAGE" python3 -c 'import json,os; x=json.loads(os.environ["COVERAGE"]); assert x["verified"] and x["commerceEventsPreserved"] and x["subscriptionEventCoverageComplete"] and x["registeredSubscriptionEvents"]==10 and not x["missingSubscriptionEvents"]; print("VERIFIED: ten live subscription notifications registered on existing webhook; original commerce events preserved. Billing remains locked.")'
           rm -f "$RUNNER_TEMP/network-plan-mappings.json"
 
       - name: Confirm founding beta still operational and billing remains disabled
