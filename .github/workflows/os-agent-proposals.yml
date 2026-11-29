@@ -34,6 +34,13 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/os-agent-proposal.py --self-test
+      - name: Exercise both roles on actual source, without paid inference
+        env:
+          OS_AGENT_TASK: "Review dashboard-only command integration"
+        run: |
+          python3 scripts/os-agent-proposal.py --role website_admin --mode dry-run
+          python3 scripts/os-agent-proposal.py --role boss --mode dry-run
+          test ! -s os-agent-output/proposal.diff
   propose:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: test
@@ -43,7 +50,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run individually requested proposal (no source execution)
+      - name: Run zero-spend dry run
+        if: inputs.mode == 'dry-run'
+        env:
+          OS_AGENT_TASK: ${{ inputs.task }}
+          OS_AGENT_ROLE: ${{ inputs.role }}
+        run: python3 scripts/os-agent-proposal.py --role "$OS_AGENT_ROLE" --mode dry-run
+      - name: Run individually requested model proposal (no source execution)
+        if: inputs.mode == 'model-proposal'
         env:
           OS_AGENT_TASK: ${{ inputs.task }}
           OS_AGENT_ROLE: ${{ inputs.role }}
