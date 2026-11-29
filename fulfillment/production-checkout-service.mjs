@@ -1,3 +1,4 @@
+import {SUBSCRIPTION_EVENTS} from "./paypal-webhook-provision.mjs";
 import {reconcileVerifiedEvent} from "./paypal-event-reconciliation.mjs";
 // Server-side checkout orchestration. No route may be enabled before final release.
 import {productionPayPalClient} from "./production-paypal-client.mjs";
@@ -138,6 +139,15 @@ export async function receiveVerifiedWebhook(env,headers,event,transport=fetch){
  assert(auth.ok,"PayPal authentication failed");
  const accessToken=(await auth.json()).access_token;
  const verified=await verifyPayPalWebhook({headers,webhook:event,webhookId:env.PAYPAL_WEBHOOK_ID,accessToken,mode:"production",transport});
+ // Subscription notifications are authenticated by the same PayPal verifier.
+ // Queue only a minimal reference; never grant access from a webhook payload.
+ if(SUBSCRIPTION_EVENTS.includes(verified.type)){
+  assert(verified.verified===true&&typeof verified.event_id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(verified.event_id),"Invalid network event ID");
+  const resource=event.resource?.id;
+  assert(typeof resource==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(resource),"Invalid network resource ID");
+  await stmt(env.ORDERS_DB,"INSERT INTO commerce_webhook_inbox(event_id,event_type,resource_id,received_at,status) VALUES(?,?,?,?,'NETWORK_RECONCILE_REQUIRED') ON CONFLICT(event_id) DO NOTHING",verified.event_id,verified.type,resource,now()).run();
+  return {accepted:true,reconciliationRequired:true,network:true};
+ }
  if(!verified.relevant)return {accepted:true,ignored:true};
  assert(typeof verified.event_id==="string"&&verified.event_id.length<=128,"Invalid event ID");
  const resource=typeof event.resource?.id==="string"&&event.resource.id.length<=128?event.resource.id:null;
