@@ -10,6 +10,7 @@ keep_vars = true
 [vars]
 PAYPAL_ENVIRONMENT = "live"
 NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED = "false"
+NETWORK_RECONCILIATION_ENABLED = "true"
 LIVE_CHECKOUT_ENABLED = "false"
 LICENSE_ISSUANCE_ENABLED = "false"
 REAL_AUDIO_DELIVERY_ENABLED = "false"
@@ -27,3 +28,6 @@ WEBHOOK_RECONCILIATION_ENABLED = "true"
 #
 # Do NOT paste credentials into GitHub source, chats or public site assets.
 # Do NOT reuse sandbox secrets here. No D1, R2, DNS route or payment API active.
+
+[triggers]
+crons = ["*/5 * * * *"]
