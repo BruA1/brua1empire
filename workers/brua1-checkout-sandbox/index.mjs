@@ -1,4 +1,4 @@
-import {handleNetworkSandbox,networkTestHtml,networkTestJs,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,ensureSandboxNetworkWebhook} from "./network-test.mjs";
+import {handleDailyRenewalSandbox,dailyTestHtml,dailyTestJs,handleNetworkSandbox,networkTestHtml,networkTestJs,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,ensureSandboxNetworkWebhook} from "./network-test.mjs";
 import {matrixHtml,matrixJs,handleMatrixApi} from "./sandbox-matrix.mjs";
 // BruA1 PayPal Checkout TEST-ONLY Worker. Never attach private-master R2 here.
 // Live payments and real audio downloads are deliberately not implemented.
@@ -271,6 +271,8 @@ export default {
       if(request.method!=="POST"||env.PAYPAL_ENVIRONMENT!=="sandbox"||url.origin!=="https://brua1-checkout-sandbox.a1productions0527.workers.dev"||!/^\d{13}\.[a-f0-9]{64}$/.test(nonce)||stamp>Date.now()||Date.now()-stamp>600000||!sameSecret(request.headers.get("Authorization"),"Bearer "+nonce))return json({error:"Not authorized"},401);
       try{return json(await ensureSandboxNetworkWebhook(env,(p,m,b,k)=>paypal(env,p,m,b,k)));}catch{return json({error:"Sandbox webhook setup failed"},502);}
     }
+    if (path === "/renewal-test" && request.method === "GET") return dailyTestHtml();
+    if (path === "/renewal-test.js" && request.method === "GET") return dailyTestJs();
     if (path === "/network-test" && request.method === "GET") return networkTestHtml();
     if (path === "/network-test.js" && request.method === "GET") return networkTestJs();
     if (path === "/test" && request.method === "GET") return htmlResponse();
@@ -292,6 +294,7 @@ export default {
     const data = await parseBody(request);
     if (!data) return json({ error: "Invalid request body" }, 400);
     try {
+      if (path.startsWith("/api/renewal-test/")) return await handleDailyRenewalSandbox({env,path,data,origin:url.origin,paypal:(p,m,b,k)=>paypal(env,p,m,b,k)});
       if (path.startsWith("/api/network-test/")) return await handleNetworkSandbox({env,path,data,origin:url.origin,paypal:(p,m,b,k)=>paypal(env,p,m,b,k)});
       if (path.startsWith("/api/matrix/")) return await handleMatrixApi({env,path,data,origin:url.origin});
       if (path === "/api/prepare-audio-demo") {
