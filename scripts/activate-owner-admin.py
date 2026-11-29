@@ -1,5 +1,5 @@
 """Activate only the existing owner Worker. Never query member records."""
-import json, os, pathlib, re, subprocess, tempfile, urllib.request, urllib.error
+import hashlib, json, os, pathlib, re, subprocess, tempfile, urllib.request, urllib.error, urllib.parse
 
 def require(ok, message):
     if not ok:
@@ -42,20 +42,37 @@ require(re.fullmatch(r"[a-z0-9-]+",sub),"Invalid account subdomain")
 origin="https://"+worker+"."+sub+".workers.dev"
 state=get(path+"/subdomain")
 require(state.get("enabled") is True and state.get("previews_enabled") is not True,"Production URL must be enabled with previews disabled")
-# Read the already-created Access application; do not alter Access policies.
-apps=get("/access/apps?per_page=100",access_token)
+# Match the owner-confirmed audience without publishing its raw value in this public repo.
+expected_aud_hash="032b235c5793f96c67761dc0d153278973603e8a24b326b0c60890df58ab51a0"
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+def is_expected_aud(value):
+    return isinstance(value,str) and bool(re.fullmatch(r"[a-f0-9]{64}",value)) and digest(value)==expected_aud_hash
+class LookupRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs): return None
+try:
+    with urllib.request.build_opener(LookupRedirect()).open(origin,timeout=30):
+        require(False,"Unexpected unauthenticated success")
+except urllib.error.HTTPError as e:
+    require(e.code in (301,302,303,307,308),"Expected Access redirect missing")
+    location=e.headers.get("Location") or ""
+    redirect=urllib.parse.urlsplit(location)
+    require(redirect.scheme=="https" and re.fullmatch(r"[a-z0-9-]+\\.cloudflareaccess\\.com",redirect.hostname or ""),"Unexpected login redirect origin")
+    values=urllib.parse.parse_qs(redirect.query)
+    candidates=[v for key in ("kid","aud") for v in values.get(key,[]) if is_expected_aud(v)]
+# The list endpoint accepts an exact audience filter. Fall back to a bounded list
+# and compare the same pinned hash if the edge does not expose the audience.
+apps=get("/access/apps?aud="+urllib.parse.quote(candidates[0])+"&per_page=100",access_token) if candidates else get("/access/apps?per_page=1000",access_token)
+matching=[a for a in apps if is_expected_aud(a.get("aud"))]
+require(len(matching)==1,"Owner-confirmed audience not returned by Access API")
+app=matching[0]
+aud=app["aud"]
 workers=get("/workers/workers?per_page=100")
 owner_workers=[w for w in workers if w.get("name")==worker]
 require(len(owner_workers)==1 and isinstance(owner_workers[0].get("id"),str),"Immutable owner Worker ID not found")
 worker_id=owner_workers[0]["id"]
-def matches_worker(a):
-    dest=a.get("destinations") or []
-    return len(dest)==1 and dest[0].get("type")=="worker" and dest[0].get("worker_id")==worker_id
-matching=[a for a in apps if matches_worker(a)]
-require(len(matching)==1,"Exact all-traffic Access application not found by immutable Worker ID")
-app=matching[0]
-aud=app.get("aud","")
-require(re.fullmatch(r"[a-f0-9]{64}",aud),"Access audience missing")
+dest=app.get("destinations") or []
+require(len(dest)==1 and dest[0].get("type")=="worker" and dest[0].get("worker_id")==worker_id and not dest[0].get("overrides"),"Audience found but exact all-traffic Worker destination not verified")
 policies=get("/access/apps/"+app["id"]+"/policies?per_page=100",access_token)
 require(len(policies)==1,"Unexpected number of Access policies")
 policy=policies[0]
@@ -65,7 +82,7 @@ require(1<=len(rules)<=2 and all(set(r)=={"email"} and isinstance(r["email"].get
 emails=[r["email"]["email"].strip().lower() for r in rules]
 # Current owner authenticates via the existing Google-backed Cloudflare account.
 gmail=[e for e in emails if e.endswith("@gmail.com")]
-require(len(gmail)==1 and all(e.endswith("@gmail.com") or e.endswith("@brua1.com") for e in emails),"Expected individual owner login not found")
+require(len(gmail)==1 and digest(gmail[0])=="63f134f7a95a689eadf8f0f1e2d31bed714d41eb058a2d60a04216d1eeaec4f4" and all(digest(e) in {"63f134f7a95a689eadf8f0f1e2d31bed714d41eb058a2d60a04216d1eeaec4f4","23796cf4f37aa96586dabe9ad83b9bc1f3432ce90b960d3a97bfa4f3974c37c9"} for e in emails),"Expected individual owner login not found")
 org=get("/access/organizations",access_token)
 issuer=org.get("auth_domain","")
 if not issuer.startswith("https://"): issuer="https://"+issuer
