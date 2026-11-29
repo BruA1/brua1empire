@@ -63,6 +63,23 @@ test("sandbox registers all ten events, verifies signature, automatically grants
  assert.equal(reply.status,200);assert.equal((await reply.json()).refundConfirmed,true);assert.equal(refundCalls,1);
  // Refund response itself must not revoke: only signed callback + provider readback.
  assert.equal(db.prepare("SELECT status FROM network_memberships WHERE member_id='m'").get().status,"ACTIVE");
+ await receive("CANCELLED","BILLING.SUBSCRIPTION.CANCELLED",{id:sub});
+ const canceled=db.prepare("SELECT status,access_until FROM network_memberships WHERE member_id='m'").get();
+ assert.equal(canceled.status,"CANCELED");
+ assert.equal(canceled.access_until,Date.parse(next)/1000);
+ assert.equal(db.prepare("SELECT status FROM network_verified_inbox WHERE event_id='CANCELLED'").get().status,"RECONCILED");
+ const chatRequest=()=>handleNetworkSandbox({env,path:"/api/network-test/chat",data:{sessionToken:token,cycle:"monthly"},origin:new URL(url).origin,paypal});
+ const count=()=>db.prepare("SELECT COUNT(*) AS n FROM network_chat_messages").get().n;
+ const initial=count(),paidChat=await chatRequest();
+ assert.equal(paidChat.status,200);
+ assert.deepEqual(await paidChat.json(),{sandbox:true,communityUnlocked:true,authorizationStatus:201});
+ assert.equal(count(),initial+1);
+ // Expiration is checked by the real community authorization route, not a browser flag.
+ db.prepare("UPDATE network_memberships SET access_until=? WHERE member_id='m'").run(now-1);
+ const expired=await chatRequest();
+ assert.deepEqual(await expired.json(),{sandbox:true,communityUnlocked:false,authorizationStatus:401,reason:"ACTIVE_MEMBERSHIP_REQUIRED"});
+ assert.equal(count(),initial+1);
+ db.prepare("UPDATE network_memberships SET access_until=? WHERE member_id='m'").run(canceled.access_until);
  await receive("REFUND","PAYMENT.SALE.REFUNDED",{id:refundId});
  assert.equal(db.prepare("SELECT outcome FROM network_verified_inbox WHERE event_id='REFUND'").get().outcome,"PAYMENT_READBACK_PENDING");
  paymentStatus="REFUNDED";
