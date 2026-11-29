@@ -2,6 +2,7 @@
 // Shared membership enrollment/entitlement modules; isolated network_ tables in sandbox D1.
 import {NETWORK_EVENTS,drainNetworkInbox} from "../brua1-music-network/reconcile-inbox.mjs";
 import {beginEnrollment} from "../brua1-music-network/enrollment.mjs";
+import {decideEntitlement} from "../brua1-music-network/subscription-entitlement.mjs";
 import {redeemInvite} from "../brua1-music-network/auth.mjs";
 import {networkRoute} from "../brua1-music-network/index.mjs";
 const name="BruA1 Music Network SANDBOX QA",planName=name+" Monthly",version="SANDBOX-QA-ONLY";
@@ -141,11 +142,27 @@ export async function handleNetworkSandbox({env,path,data,origin,paypal}){
  const member=await first(db,"SELECT m.id FROM network_members m JOIN network_sessions s ON s.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE'",await hash(data.sessionToken),now);
  if(!member)return json({error:"Test session expired"},401);
  if(path==="/api/network-test/refresh"){
+  const row=await first(db,"SELECT * FROM network_enrollments WHERE member_id=?",member.id);
+  const sub=row?.provider_subscription_id;
+  if(!sub)return json({sandbox:true,status:"WAITING_FOR_SUBSCRIPTION",accessUntil:0});
+  // Recover only this session's previously processed positive events from the older
+  // implementation. Never reopen cancellation, failure, refund or reversal events.
+  await stmt(db,"UPDATE network_verified_inbox SET status='NETWORK_RECONCILE_REQUIRED',next_attempt_at=? WHERE status='RECONCILED' AND outcome='RECONCILED' AND event_type IN ('BILLING.SUBSCRIPTION.CREATED','BILLING.SUBSCRIPTION.ACTIVATED','BILLING.SUBSCRIPTION.UPDATED','PAYMENT.SALE.COMPLETED') AND (resource_id=? OR subscription_hint=?) AND EXISTS(SELECT 1 FROM network_memberships WHERE member_id=? AND status='PAST_DUE' AND access_until=0) AND NOT EXISTS(SELECT 1 FROM network_subscription_ledger WHERE member_id=? AND (transaction_id IS NOT NULL OR manual_hold=1))",now,sub,sub,member.id,member.id).run();
   await processSandboxNetworkInbox(env,paypal);
-  const binding=await first(db,"SELECT provider_subscription_id FROM network_enrollments WHERE member_id=?",member.id);
   const membership=await first(db,"SELECT status,access_until FROM network_memberships WHERE member_id=?",member.id);
-  const events=await first(db,"SELECT COUNT(*) AS n FROM network_verified_inbox WHERE status='RECONCILED' AND (resource_id=? OR subscription_hint=?)",binding?.provider_subscription_id||"",binding?.provider_subscription_id||"");
-  return json({sandbox:true,status:membership?.status||"WAITING_FOR_SIGNED_WEBHOOK",accessUntil:membership?.access_until||0,signedEventsReconciled:events?.n||0});
+  const ledger=await first(db,"SELECT * FROM network_subscription_ledger WHERE member_id=?",member.id);
+  const events=await first(db,"SELECT COUNT(*) AS n FROM network_verified_inbox WHERE status='RECONCILED' AND (resource_id=? OR subscription_hint=?)",sub,sub);
+  const pending=await first(db,"SELECT COUNT(*) AS n FROM network_verified_inbox WHERE status='NETWORK_RECONCILE_REQUIRED' AND (resource_id=? OR subscription_hint=?)",sub,sub);
+  let diagnostics={reason:"PROVIDER_READBACK_UNAVAILABLE"};
+  try{
+   const binding={memberId:member.id,subscriptionId:sub,planId:row.provider_plan_id,customId:row.custom_id,cycle:row.cycle};
+   const data=await broker.readSubscription(binding);
+   const info=data.subscription.billing_info||{};
+   const decision=decideEntitlement({binding,...data,prior:{transactionId:ledger?.transaction_id,accessUntil:ledger?.access_until,manualHold:!!ledger?.manual_hold},now:Math.floor(Date.now()/1000)});
+   const last=Date.parse(info.last_payment?.time);
+   diagnostics={reason:decision.reason,providerStatus:data.subscription.status,failedPaymentCount:info.failed_payments_count??null,outstandingBalance:info.outstanding_balance??null,lastPaymentAmount:info.last_payment?.amount??null,transactions:data.transactions.length,transactionStates:[...new Set(data.transactions.map(t=>t.status))],nearestPaymentTimeDifferenceSeconds:Number.isFinite(last)&&data.transactions.length?Math.min(...data.transactions.map(t=>Math.abs(Date.parse(t.time)-last)/1000)):null,hasNextBillingTime:!!info.next_billing_time};
+  }catch{}
+  return json({sandbox:true,status:membership?.status||"WAITING_FOR_SIGNED_WEBHOOK",accessUntil:membership?.access_until||0,signedEventsReconciled:events?.n||0,pendingSignedEvents:pending?.n||0,diagnostics});
  }
  if(path==="/api/network-test/cancel"){
   if(data.confirm!==true)return json({error:"Confirmation required"},400);

@@ -40,6 +40,8 @@ export async function reconcileNetworkInboxReference(env,broker,reference,now){
  }
  try{
   const result=await refreshEnrollment(db,readBroker,row.member_id,now);
+  const positive=["BILLING.SUBSCRIPTION.CREATED","BILLING.SUBSCRIPTION.ACTIVATED","BILLING.SUBSCRIPTION.UPDATED","PAYMENT.SALE.COMPLETED"].includes(type);
+  if(positive&&result.status==="PAST_DUE")return {outcome:result.reason||"PAYMENT_READBACK_PENDING",status:result.status};
   return {outcome:"RECONCILED",status:result.status,accessUntil:result.accessUntil};
  }catch(e){if(e.message==="PAYMENT_READBACK_PENDING")return {outcome:"PAYMENT_READBACK_PENDING"};throw e;}
 }

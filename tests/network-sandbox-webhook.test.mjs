@@ -38,7 +38,14 @@ test("sandbox registers all ten events, verifies signature, automatically grants
  verified=false;assert.equal((await receive("FORGED",NETWORK_EVENTS[1],{id:sub})).status,400);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM network_verified_inbox").get().n,0);
  verified=true;
+ paymentStatus="PENDING";
  assert.equal((await receive("ACTIVATED",NETWORK_EVENTS[1],{id:sub})).status,200);
+ assert.equal(db.prepare("SELECT status FROM network_memberships WHERE member_id='m'").get().status,"PAST_DUE");
+ assert.equal(db.prepare("SELECT status FROM network_verified_inbox WHERE event_id='ACTIVATED'").get().status,"NETWORK_RECONCILE_REQUIRED");
+ assert.equal(db.prepare("SELECT outcome FROM network_verified_inbox WHERE event_id='ACTIVATED'").get().outcome,"NO_MATCHING_COMPLETED_PAYMENT");
+ paymentStatus="COMPLETED";
+ db.prepare("UPDATE network_verified_inbox SET next_attempt_at=0 WHERE event_id='ACTIVATED'").run();
+ await processSandboxNetworkInbox(env,paypal);
  assert.equal(db.prepare("SELECT status FROM network_memberships WHERE member_id='m'").get().status,"ACTIVE");
  assert.equal(db.prepare("SELECT status FROM network_verified_inbox WHERE event_id='ACTIVATED'").get().status,"RECONCILED");
  await receive("ACTIVATED",NETWORK_EVENTS[1],{id:sub});
