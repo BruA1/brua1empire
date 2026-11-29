@@ -52,3 +52,17 @@ test('pinned identity mode accepts only the signed issuer, audience and owner id
  assert.equal((await route(req('/api/members',valid,'POST',host),pinEnv,opts)).status,405);
  assert.equal((await route(req('/',valid,'GET','https://another.workers.dev'),pinEnv,opts)).status,404);
 });
+
+test('executive hub preserves live membership and labels external feeds accurately',async()=>{
+ const res=await route(req(),envBase,opts);
+ assert.equal(res.status,200);
+ const html=await res.text();
+ assert.match(html,/Executive command center/);
+ for(const id of ['membership','commerce','analytics','bots','content','publishing','brain','infrastructure','compliance','security']) assert.ok(html.includes('id="'+id+'"'));
+ assert.match(html,/External portal · feed pending/);
+ assert.match(html,/Embedded live feeds require separately authorized integrations/);
+ assert.match(html,/\/api\/members\?/);
+ assert.match(html,/rel="noopener noreferrer"/);
+ assert.equal((await route(req('/',''),envBase,opts)).status,403);
+ assert.equal((await route(req('/',await token({email:'other@example.invalid'})),envBase,opts)).status,403);
+});
