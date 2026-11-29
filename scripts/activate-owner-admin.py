@@ -48,23 +48,11 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 def is_expected_aud(value):
     return isinstance(value,str) and bool(re.fullmatch(r"[a-f0-9]{64}",value)) and digest(value)==expected_aud_hash
-class LookupRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,*args,**kwargs): return None
-try:
-    with urllib.request.build_opener(LookupRedirect()).open(origin,timeout=30):
-        require(False,"Unexpected unauthenticated success")
-except urllib.error.HTTPError as e:
-    require(e.code in (301,302,303,307,308),"Expected Access redirect missing")
-    location=e.headers.get("Location") or ""
-    redirect=urllib.parse.urlsplit(location)
-    require(redirect.scheme=="https" and re.fullmatch(r"[a-z0-9-]+\\.cloudflareaccess\\.com",redirect.hostname or ""),"Unexpected login redirect origin")
-    values=urllib.parse.parse_qs(redirect.query)
-    candidates=[v for key in ("kid","aud") for v in values.get(key,[]) if is_expected_aud(v)]
-# The list endpoint accepts an exact audience filter. Fall back to a bounded list
-# and compare the same pinned hash if the edge does not expose the audience.
-apps=get("/access/apps?aud="+urllib.parse.quote(candidates[0])+"&per_page=100",access_token) if candidates else get("/access/apps?per_page=1000",access_token)
+# Do not depend on the runner receiving a browser-style redirect before API verification.
+apps=get("/access/apps?per_page=1000",access_token)
+print("Access application inventory received; checking pinned audience without logging identifiers.")
 matching=[a for a in apps if is_expected_aud(a.get("aud"))]
-require(len(matching)==1,"Owner-confirmed audience not returned by Access API")
+require(len(matching)==1,"Owner-confirmed audience not returned by Access API; inventory count "+str(len(apps)))
 app=matching[0]
 aud=app["aud"]
 workers=get("/workers/workers?per_page=100")
@@ -94,10 +82,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 def gate():
     try:
-        with urllib.request.build_opener(NoRedirect()).open(origin,timeout=30):
+        request=urllib.request.Request(origin,headers={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36","Accept":"text/html"})
+        with urllib.request.build_opener(NoRedirect()).open(request,timeout=30):
             require(False,"Unexpected unauthenticated success")
     except urllib.error.HTTPError as e:
-        require(e.code in (301,302,303,307,308) and (e.headers.get("Location") or "").startswith(issuer+"/"),"Expected Access login redirect missing")
+        require(e.code in (301,302,303,307,308) and (e.headers.get("Location") or "").startswith(issuer+"/"),"Expected Access login redirect missing; HTTP "+str(e.code))
 gate()
 root=pathlib.Path("workers/brua1-owner-admin")
 template=(root/"wrangler.toml.example").read_text()
