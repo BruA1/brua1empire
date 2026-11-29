@@ -240,7 +240,9 @@ export async function handleDailyRenewalSandbox({env,path,data,origin,paypal}){
   if(!row.provider_subscription_id){
    if(now-row.created_at>3600)return json({error:"Existing QA creation unresolved; operator review required"},409);
    const r=await paypal("/v1/billing/subscriptions","POST",{plan_id:row.provider_plan_id,custom_id:row.request_id,quantity:"1",application_context:{brand_name:"BruA1 SANDBOX renewal QA",shipping_preference:"NO_SHIPPING",user_action:"SUBSCRIBE_NOW",payment_method:{payee_preferred:"IMMEDIATE_PAYMENT_REQUIRED"},return_url:origin+dailyPath,cancel_url:origin+dailyPath}},row.request_id);
-   if(!subRef.test(r.id||"")||r.plan_id!==row.provider_plan_id||r.custom_id!==row.request_id||r.status!=="APPROVAL_PENDING")throw Error("Unexpected QA subscription");
+   if(!subRef.test(r.id||""))throw Error("Unexpected QA subscription");
+   const verified=await paypal("/v1/billing/subscriptions/"+r.id);
+   if(verified.id!==r.id||verified.plan_id!==row.provider_plan_id||verified.custom_id!==row.request_id||verified.status!=="APPROVAL_PENDING"||verified.plan_overridden===true||String(verified.quantity??"1")!=="1")throw Error("Unexpected QA subscription binding");
    const approval=dailyApproval(r.links?.find(l=>l.rel==="approve")?.href||"");
    await stmt(db,"UPDATE network_daily_renewal_qa SET provider_subscription_id=?,approval_url=? WHERE singleton=1 AND provider_subscription_id IS NULL AND request_id=?",r.id,approval,row.request_id).run();
    row=await dailyRow(db);
