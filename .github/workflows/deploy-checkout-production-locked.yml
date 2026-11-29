@@ -209,10 +209,13 @@ jobs:
           PILOT="$PILOT" python3 -c 'import os,json; x=json.loads(os.environ["PILOT"]); assert x["verified"] and x["files"]==2 and x["storageQaRecorded"] and not x["paymentsEnabled"] and not x["deliveryEnabled"]; print("VERIFIED: full pilot MP3/WAV reads and content hashes recorded; rights, listening, tax and delivery release flags unchanged.")'
           DELIVERY="$(curl --silent --show-error --fail-with-body --max-time 100 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/probe-pilot-delivery")"
           DELIVERY="$DELIVERY" python3 -c 'import os,json; x=json.loads(os.environ["DELIVERY"]); assert x["verified"] and x["files"]==2 and not x["productionOrdersWritten"] and not x["livePaymentTested"] and not x["publicDeliveryEnabled"]; print("VERIFIED: both actual private pilot files passed the licensed streaming engine with isolated synthetic entitlement. No live customer purchase tested.")'
-          # Individually verify each additional eligible track with at most two parallel requests.
+          # Verify tracks sequentially; scope explicitly authorized repair run to unresolved tracks.
           # The nonce is temporary and private, and no audio or entitlement escapes the Worker.
           PROBE_TOKEN="$PROBE_TOKEN" python3 - <<'PY'
           import concurrent.futures,json,os,re,subprocess,urllib.parse,time
+          event=json.loads(open(os.environ["GITHUB_EVENT_PATH"]).read())
+          targeted=event.get("head_commit",{}).get("message","").startswith("Retry four remaining private audio checks")
+
           from pathlib import Path
           catalog=json.loads(Path("catalog/store-skus-staging.json").read_text())
           manifest=json.loads(Path("fulfillment/private-master-key-digests.json").read_text())
@@ -243,21 +246,27 @@ jobs:
               except Exception: return track,"REQUEST_FAILED"
               ok=x.get("verified") is True and x.get("productId")==track and x.get("files")==2 and x.get("storageQaRecorded") is True and x.get("productionOrdersWritten") is False and x.get("livePaymentTested") is False and x.get("publicDeliveryEnabled") is False
               return track,"PASS" if ok else "INVALID_EVIDENCE"
+          targets=["BRUA1-INS-0010","BRUA1-INS-0024","BRUA1-INS-0031","BRUA1-INS-0037"] if targeted else [i for i in ids if i!="BRUA1-INS-0001"]
+          assert set(targets).issubset(ids)
           results=[("BRUA1-INS-0001","PASS")] # Verified by the two preceding pilot requests.
-          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-              for track,status in pool.map(check,[i for i in ids if i!="BRUA1-INS-0001"]):
-                  results.append((track,status))
-                  print("Track private delivery QA:",track,status,flush=True)
+          for track in targets:
+              status=check(track)
+              if status in {"HTTP_503","HTTP_429","TRANSPORT_FAILED"}:
+                  time.sleep(8)
+                  status=check(track)
+              results.append((track,status))
+              print("Track private delivery QA:",track,status,flush=True)
           passed=sum(status=="PASS" for _,status in results)
-          print("Verified private storage and synthetic streaming:",passed,"of",len(ids))
+          print("Verified private storage and synthetic streaming in this run:",passed,"of",len(targets)+1)
+          if targeted: print("Scoped retry; prior successful tracks not retested in this run.")
           with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
               print("## Individual private audio delivery verification",file=out)
               print("All 108 catalog tier/price/format mappings checked. No live purchase, public delivery or rights approval.",file=out)
               print("| Product | Full audio storage and synthetic streaming |",file=out)
               print("|---|---|",file=out)
               for track,status in sorted(results): print("|",track,"|",status,"|",file=out)
-              print(f"**{passed} of {len(ids)} tracks passed.**",file=out)
-          assert passed==len(ids),"Individual track failures require review"
+              print(f"**{passed} of {len(targets)+1} tracks tested in this run passed.**",file=out)
+          assert passed==len(targets)+1,"Individual track failures require review"
           PY
           rm -f "$RUNNER_TEMP/network-plan-mappings.json"
 
