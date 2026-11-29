@@ -2,7 +2,13 @@
 // Caller must obtain subscription and transaction history using the verified merchant's API.
 const PRICES=Object.freeze({monthly:{amount:499,maxDays:32},annual:{amount:4999,maxDays:367}});
 const ts=v=>Math.floor(Date.parse(v)/1000);
-const money=(v,cents)=>v?.currency_code==="USD"&&/^\d+\.\d{2}$/.test(v.value||"")&&Math.round(Number(v.value)*100)===cents;
+// PayPal can serialize USD zero as "0.0". Compare exact integer cents,
+ // accepting 0–2 decimal places, never rounding fractional cents.
+const money=(v,cents)=>{
+ if(v?.currency_code!=="USD"||typeof v.value!=="string"||!/^\d{1,12}(?:\.\d{1,2})?$/.test(v.value))return false;
+ const [whole,fraction=""]=v.value.split(".");
+ return Number(whole)*100+Number(fraction.padEnd(2,"0"))===cents;
+};
 export function decideEntitlement({binding,subscription,transactions,prior,now}){
  if(!binding||!PRICES[binding.cycle]||!binding.subscriptionId||!binding.planId||!binding.memberId||!binding.customId||!Number.isSafeInteger(now))throw Error("Verified binding required");
  if(subscription?.id!==binding.subscriptionId||subscription.plan_id!==binding.planId||subscription.custom_id!==binding.customId||subscription.plan_overridden===true||String(subscription.quantity??"1")!=="1")throw Error("Subscription identity or plan mismatch");
