@@ -5,7 +5,7 @@ const ts=v=>Math.floor(Date.parse(v)/1000);
 // PayPal can serialize USD zero as "0.0". Compare exact integer cents,
  // accepting 0–2 decimal places, never rounding fractional cents.
 const money=(v,cents)=>{
- if(v?.currency_code!=="USD"||typeof v.value!=="string"||!/^\d{1,12}(?:\.\d{1,2})?$/.test(v.value))return false;
+ if(v?.currency_code!=="USD"||typeof v.value!=="string"||!/^\d{1,12}(?:\.\d{1,2})?(?![\s\S])/.test(v.value))return false;
  const [whole,fraction=""]=v.value.split(".");
  return Number(whole)*100+Number(fraction.padEnd(2,"0"))===cents;
 };
