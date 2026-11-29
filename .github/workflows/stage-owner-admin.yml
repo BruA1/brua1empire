@@ -1,0 +1,39 @@
+name: Stage private owner dashboard
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/stage-owner-admin.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: brua1-owner-admin-stage
+  cancel-in-progress: false
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: website-production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run owner dashboard security tests
+        run: node --test tests/owner-admin.test.mjs
+      - name: Verify existing database and refuse overwrites
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+        run: python3 scripts/prepare-owner-admin-stage.py
+      - name: Deploy new owner Worker with all public routes disabled
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 deploy --config workers/brua1-owner-admin/wrangler.stage.toml
+          echo "Owner Worker staged. No custom domain or owner identity configured. Authentication fails closed."

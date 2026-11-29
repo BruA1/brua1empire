@@ -1,0 +1,17 @@
+import {authorized} from "./auth.mjs";
+import {registry} from "./registry.mjs";
+import {dashboard} from "./dashboard.mjs";
+const headers={"Cache-Control":"private, no-store, max-age=0","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow, noarchive","Permissions-Policy":"camera=(), microphone=(), geolocation=()","Cross-Origin-Resource-Policy":"same-origin"};
+const json=(data,status=200)=>Response.json(data,{status,headers});
+export async function route(request,env,opts={}){
+ const url=new URL(request.url);
+ if(url.origin!=="https://admin.brua1.com")return json({error:"Not found"},404);
+ if(!await authorized(request,env,opts))return json({error:"Owner sign-in required"},403);
+ if(request.method!=="GET")return json({error:"Read-only dashboard"},405);
+ if(url.pathname==="/"){const nonce=crypto.randomUUID();return new Response(dashboard(nonce),{headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});}
+ if(url.pathname!=="/api/members")return json({error:"Not found"},404);
+ if(request.headers.get("Sec-Fetch-Site")==="cross-site")return json({error:"Origin not allowed"},403);
+ if(!env.NETWORK_DB)return json({error:"Registry unavailable"},503);
+ try{const data=await registry(env.NETWORK_DB,url,Math.floor(Date.now()/1000));return data?json(data):json({error:"Invalid filters"},400)}catch{return json({error:"Registry unavailable"},503);}
+}
+export default {fetch:route};
