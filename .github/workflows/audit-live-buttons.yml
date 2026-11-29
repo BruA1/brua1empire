@@ -1,0 +1,154 @@
+name: BruA1 live browser button QA (no account or payment actions)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-live-buttons.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Chromium browser QA tools
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Verify live destination and safe browser actions
+        run: |
+          python - <<'PY'
+          import re, urllib.parse, urllib.request, json
+          from playwright.sync_api import sync_playwright, expect
+          base='https://brua1.com'
+          outcomes=[]
+          def test(name,fn):
+              try: fn(); outcomes.append((name,'PASS')); print('BUTTON PASS',name,flush=True)
+              except Exception as e: outcomes.append((name,'FAIL')); print('BUTTON FAIL',name,str(e).replace('\n',' ')[:500],flush=True)
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              context=browser.new_context(viewport={'width':412,'height':915},is_mobile=True,has_touch=True,permissions=['clipboard-read','clipboard-write'])
+              # All network mutations are blocked except the read-only locked checkout offer lookup.
+              context.route('**/*',lambda route: route.continue_() if route.request.method in ('GET','HEAD','OPTIONS') or route.request.url.endswith('/api/checkout/offer') else route.abort())
+              page=context.new_page()
+              page.set_default_timeout(9000)
+              def openpage(path):
+                  res=page.goto(base+path,wait_until='domcontentloaded',timeout=20000)
+                  assert res and res.status==200, 'page HTTP '+str(res.status if res else None)
+              def clicknav(path,label,expected):
+                  openpage(path); page.get_by_role('link',name=label,exact=True).first.click()
+                  expect(page).to_have_url(re.compile(re.escape(expected)+r'$'),timeout=12000)
+              def youtube():
+                  for path in ('/','/learning-center'):
+                      openpage(path)
+                      links=page.locator('a[href*="youtube.com/@"]').evaluate_all('(els)=>els.map(e=>e.href)')
+                      assert links and all('/@BruA1Beats' in x for x in links),str(links)
+                  for path in ('','/videos','/shorts'):
+                      res=context.request.get('https://www.youtube.com/@BruA1Beats'+path,timeout=15000)
+                      assert res.status==200, f'YouTube {path}: HTTP {res.status}'
+                      body=res.text()
+                      assert re.search(r'BruA1',body,re.I) and not re.search(r'<title>404',body,re.I), 'missing channel identity marker'
+                      print('YOUTUBE DESTINATION',path or '/',res.status,flush=True)
+              test('Six repaired YouTube links and three live channel destinations',youtube)
+              test('Home to instrumental store',lambda:clicknav('/','Browse Instrumentals',base+'/instrumentals'))
+              test('Home to gear store',lambda:clicknav('/','Shop Gear & Tools',base+'/shop'))
+              test('Home to learning center',lambda:clicknav('/','Watch & Learn',base+'/learning-center'))
+              test('Home to community education sign-in',lambda:clicknav('/','Open education forum',base+'/music-network?channel=education#member-account'))
+              test('Learning center to curated gear paths',lambda:clicknav('/learning-center','Explore three learning and gear paths',base+'/shop#starter-kits'))
+              def quote():
+                  openpage('/services')
+                  for i in range(5):
+                      page.locator('[data-package]').nth(i).click()
+                      expect(page.locator('#service')).not_to_have_value('')
+                      assert page.locator('#service').evaluate('(el)=>el.selectedIndex')==i+1
+                  page.locator('#artist').fill('Browser QA — not a real inquiry')
+                  page.locator('#email').fill('qa@example.invalid')
+                  page.locator('#project').fill('Synthetic quote preparation')
+                  page.locator('input[name=rights]').check()
+                  page.locator('input[name=understood]').check()
+                  page.get_by_role('button',name='Prepare quote email').click()
+                  expect(page.locator('#quote-preview')).to_be_visible()
+                  url=page.locator('#quote-email').get_attribute('href')
+                  assert url.startswith('mailto:brua1@brua1.com?') and 'Synthetic quote preparation' in urllib.parse.unquote(url)
+                  page.locator('#quote-copy').click()
+                  expect(page.locator('#quote-status')).to_contain_text(re.compile('copied|selected',re.I))
+              test('All five service selections, prepare quote and copy message (nothing sent)',quote)
+              def lessons():
+                  openpage('/learning-center')
+                  for category in ('FL Studio','Mixing & mastering','Music theory','All'):
+                      page.locator('.hub-filters').get_by_role('button',name=category,exact=True).click()
+                      expected=6 if category=='All' else 2
+                      expect(page.locator('.hub-lesson:visible')).to_have_count(expected)
+                  for i in range(6):
+                      card=page.locator('.hub-lesson').nth(i)
+                      video=card.locator('.hub-video').get_attribute('data-video')
+                      card.locator('.hub-play').click()
+                      expect(card.locator('iframe')).to_have_attribute('src',re.compile('/embed/'+video+r'\?'))
+              test('Four lesson filters and six video play buttons',lessons)
+              def beats():
+                  openpage('/instrumentals')
+                  expect(page.locator('#trackGrid article.track')).to_have_count(39,timeout=15000)
+                  expect(page.locator('.preview-checkout-button')).to_have_count(36)
+                  # Exercise every eligible modal and all tier buttons; offer fetch is read-only.
+                  for i in range(36):
+                      details=page.locator('details.license-options').nth(i)
+                      name=details.locator('xpath=..').locator('h3').inner_text()
+                      details.locator('summary').click()
+                      details.locator('.preview-checkout-button').click()
+                      expect(page.locator('#checkoutPreview')).to_be_visible()
+                      expect(page.locator('#previewTitle')).to_have_text(name)
+                      for tier,price in [('basic','$29.99'),('premium','$59.99'),('unlimited','$99.99')]:
+                          page.locator('input[name=previewTier][value='+tier+']').check()
+                          expect(page.locator('#previewTotal')).to_have_text(price)
+                          href=urllib.parse.unquote(page.locator('#previewInquiry').get_attribute('href'))
+                          assert href.startswith('mailto:brua1@brua1.com?') and name in href and tier.lower() in href.lower()
+                          expect(page.locator('#paypalPurchase')).to_be_disabled()
+                      page.locator('#closeCheckoutPreview').click()
+                      expect(page.locator('#checkoutPreview')).not_to_be_visible()
+                      details.locator('summary').click()
+                  name=page.locator('#trackGrid h3').first.inner_text()
+                  page.locator('#trackSearch').fill(name)
+                  assert page.locator('#trackGrid article.track').count()>=1
+                  page.locator('#trackSearch').fill('QA-no-such-track-zzzz')
+                  expect(page.locator('#trackGrid article.track')).to_have_count(0)
+              test('36 license dialogs, all 108 tier selections, inquiry destinations, locked payments and search',beats)
+              def community():
+                  openpage('/music-network?channel=education#member-account')
+                  expect(page.locator('#member-account')).to_be_visible(timeout=15000)
+                  expect(page.locator('#beta-registration')).to_be_visible(timeout=15000)
+                  expect(page.locator('#subscribe-monthly')).to_be_disabled()
+                  expect(page.locator('#subscribe-annual')).to_be_disabled()
+                  for btn in page.locator('#channel-list button').all():
+                      label=btn.inner_text().strip().lstrip('#').strip()
+                      btn.click(); expect(page.locator('#channel-title')).to_contain_text(label)
+              test('Community sign-in/registration destination and sample channel buttons (no signup)',community)
+              def invite():
+                  openpage('/founding-members')
+                  page.locator('#copy').click()
+                  expect(page.locator('#share-status')).to_contain_text(re.compile('copied|copy',re.I))
+                  page.locator('#share').click()
+                  expect(page.locator('#share-status')).to_contain_text(re.compile('copied|copy|shared',re.I))
+                  page.get_by_role('link',name=re.compile('Join the community|Visit the community')).click()
+                  expect(page).to_have_url(re.compile('/music-network#member-account$'))
+              test('Founding invitation copy, share fallback and join destination',invite)
+              def resources():
+                  openpage('/fl-studio-resources')
+                  checks=page.locator('#beat-checklist input')
+                  checks.first.check()
+                  expect(page.locator('#check-progress')).to_contain_text('1 of')
+                  page.locator('#reset-check').click()
+                  expect(page.locator('#check-progress')).to_contain_text('0 of')
+                  page.locator('#bpm').fill('120')
+                  expect(page.locator('#delay-results')).to_contain_text('500')
+                  openpage('/fl-studio-shortcuts')
+                  page.locator('#shortcut-search').fill('zzzzqa')
+                  expect(page.locator('#shortcut-count')).to_have_text('0 shortcuts')
+              test('Resource checklist reset, BPM calculator and shortcut search',resources)
+              browser.close()
+          print('BROWSER SUMMARY',json.dumps(outcomes),flush=True)
+          assert all(x[1]=='PASS' for x in outcomes), 'One or more browser tests failed; review individual result.'
+          PY
