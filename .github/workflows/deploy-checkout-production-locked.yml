@@ -209,6 +209,51 @@ jobs:
           PILOT="$PILOT" python3 -c 'import os,json; x=json.loads(os.environ["PILOT"]); assert x["verified"] and x["files"]==2 and x["storageQaRecorded"] and not x["paymentsEnabled"] and not x["deliveryEnabled"]; print("VERIFIED: full pilot MP3/WAV reads and content hashes recorded; rights, listening, tax and delivery release flags unchanged.")'
           DELIVERY="$(curl --silent --show-error --fail-with-body --max-time 100 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/probe-pilot-delivery")"
           DELIVERY="$DELIVERY" python3 -c 'import os,json; x=json.loads(os.environ["DELIVERY"]); assert x["verified"] and x["files"]==2 and not x["productionOrdersWritten"] and not x["livePaymentTested"] and not x["publicDeliveryEnabled"]; print("VERIFIED: both actual private pilot files passed the licensed streaming engine with isolated synthetic entitlement. No live customer purchase tested.")'
+          # Individually verify each additional eligible track with at most two parallel requests.
+          # The nonce is temporary and private, and no audio or entitlement escapes the Worker.
+          PROBE_TOKEN="$PROBE_TOKEN" python3 - <<'PY'
+          import concurrent.futures,json,os,re,urllib.request,urllib.parse,urllib.error,time
+          from pathlib import Path
+          catalog=json.loads(Path("catalog/store-skus-staging.json").read_text())
+          manifest=json.loads(Path("fulfillment/private-master-key-digests.json").read_text())
+          ids=sorted({x["product_id"] for x in catalog["skus"]})
+          assert len(ids)==36 and len(catalog["skus"])==108 and set(ids)=={x["product_id"] for x in manifest["assets"]}
+          assert all(re.fullmatch(r"BRUA1-INS-\d{4}",x) for x in ids)
+          assert not {"BRUA1-INS-0004","BRUA1-INS-0019","BRUA1-INS-0026"}.intersection(ids)
+          for track in ids:
+              sku=[x for x in catalog["skus"] if x["product_id"]==track]
+              assert {(x["tier"],x["price_cents"],tuple(x["files"])) for x in sku}=={("basic",2999,("mp3",)),("premium",5999,("mp3","wav")),("unlimited",9999,("mp3","wav"))}
+              assert sorted(x["format"] for x in manifest["assets"] if x["product_id"]==track)==["mp3","wav"]
+          deadline=time.monotonic()+390
+          def check(track):
+              if time.monotonic()>deadline: return track,"TIME_LIMIT"
+              url="https://brua1-checkout-production.a1productions0527.workers.dev/internal/verify-track-delivery?"+urllib.parse.urlencode({"id":track})
+              request=urllib.request.Request(url,method="POST",headers={"Authorization":"Bearer "+os.environ["PROBE_TOKEN"],"Accept":"application/json"})
+              try:
+                  with urllib.request.urlopen(request,timeout=75) as response: x=json.load(response)
+              except urllib.error.HTTPError as e:
+                  try: code=json.load(e).get("code")
+                  except Exception: code=None
+                  return track,code if code in {"TRACK_STORAGE_QA_FAILED","TRACK_STREAM_QA_FAILED","NOT_AUTHORIZED"} else "HTTP_"+str(e.code)
+              except Exception: return track,"REQUEST_FAILED"
+              ok=x.get("verified") is True and x.get("productId")==track and x.get("files")==2 and x.get("storageQaRecorded") is True and x.get("productionOrdersWritten") is False and x.get("livePaymentTested") is False and x.get("publicDeliveryEnabled") is False
+              return track,"PASS" if ok else "INVALID_EVIDENCE"
+          results=[("BRUA1-INS-0001","PASS")] # Verified by the two preceding pilot requests.
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              for track,status in pool.map(check,[i for i in ids if i!="BRUA1-INS-0001"]):
+                  results.append((track,status))
+                  print("Track private delivery QA:",track,status,flush=True)
+          passed=sum(status=="PASS" for _,status in results)
+          print("Verified private storage and synthetic streaming:",passed,"of",len(ids))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
+              print("## Individual private audio delivery verification",file=out)
+              print("All 108 catalog tier/price/format mappings checked. No live purchase, public delivery or rights approval.",file=out)
+              print("| Product | Full audio storage and synthetic streaming |",file=out)
+              print("|---|---|",file=out)
+              for track,status in sorted(results): print("|",track,"|",status,"|",file=out)
+              print(f"**{passed} of {len(ids)} tracks passed.**",file=out)
+          assert passed==len(ids),"Individual track failures require review"
+          PY
           rm -f "$RUNNER_TEMP/network-plan-mappings.json"
 
       - name: Confirm founding beta still operational and billing remains disabled

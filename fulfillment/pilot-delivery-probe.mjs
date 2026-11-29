@@ -3,14 +3,16 @@
 import {streamLicensedAudio} from "./private-delivery.mjs";
 import {sha256} from "./production-checkout-service.mjs";
 import manifest from "./private-master-key-digests.json" with {type:"json"};
-export async function probePilotDelivery(env,{expected=manifest.assets}={}){
+import {HELD_PRODUCTS} from "./paypal-payment-gates.mjs";
+export async function probePilotDelivery(env,{expected=manifest.assets,id="BRUA1-INS-0001"}={}){
  if(["LIVE_CHECKOUT_ENABLED","CHECKOUT_ROUTES_ENABLED","REAL_AUDIO_DELIVERY_ENABLED","LICENSE_ISSUANCE_ENABLED"].some(k=>env[k]!=="false"))throw Error("Release lock required");
- const id="BRUA1-INS-0001",db=env.ORDERS_DB,bucket=env.INSTRUMENTAL_MASTERS;
+ if(!/^BRUA1-INS-\d{4}$/.test(id)||HELD_PRODUCTS.includes(id)||expected.filter(a=>a.product_id===id).length!==2)throw Error("Track not in eligible manifest");
+ const db=env.ORDERS_DB,bucket=env.INSTRUMENTAL_MASTERS;
  if(!db||!bucket)throw Error("Missing bindings");
  const rows=(await db.prepare("SELECT a.format,a.r2_object_key,a.size_bytes,a.content_sha256,a.private_r2_qa_pass,p.sale_enabled,p.title FROM commerce_audio_assets a JOIN commerce_products p ON p.product_id=a.product_id WHERE a.product_id=? ORDER BY a.format").bind(id).all()).results;
  if(rows.length!==2||rows[0].format!=="mp3"||rows[1].format!=="wav")throw Error("Incomplete pilot");
  for(const a of rows){
-  if(a.sale_enabled!==0||a.title!=="108 in the Shade"||a.private_r2_qa_pass!==1||!/^[a-f0-9]{64}$/.test(a.content_sha256||"")||!Number.isSafeInteger(a.size_bytes)||a.size_bytes<2048||a.size_bytes>48*1024*1024)throw Error("Pilot storage evidence missing");
+  if(a.sale_enabled!==0||!a.title||(id==="BRUA1-INS-0001"&&a.title!=="108 in the Shade")||a.private_r2_qa_pass!==1||!/^[a-f0-9]{64}$/.test(a.content_sha256||"")||!Number.isSafeInteger(a.size_bytes)||a.size_bytes<2048||a.size_bytes>48*1024*1024)throw Error("Pilot storage evidence missing");
   const match=expected.filter(x=>x.product_id===id&&x.format===a.format);
   if(match.length!==1||await sha256(a.r2_object_key)!==match[0].key_sha256)throw Error("Unexpected mapping");
   const raw=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,"0")).join("");
