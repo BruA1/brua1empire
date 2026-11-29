@@ -1,7 +1,7 @@
 import {checkProductionNetworkBinding,processProductionNetworkInbox} from "../../fulfillment/production-network-reconciliation.mjs";
 import {networkProviderOperation} from "../../fulfillment/network-paypal-broker.mjs";
 import {provisionNetworkPlans,auditActiveNetworkPlans} from "../../fulfillment/network-paypal-plans.mjs";
-import {auditPrivateAudio} from "../../fulfillment/audit-private-audio.mjs";
+import {auditPrivateAudio,verifyPilotPrivateStorage} from "../../fulfillment/audit-private-audio.mjs";
 import {verifyLiveMerchant} from "../../fulfillment/paypal-merchant-probe.mjs";
 import {seedPrivateAssets} from "../../fulfillment/seed-private-assets.mjs";
 import {provisionWebhook,auditExistingWebhook,extendExistingWebhookForNetwork} from "../../fulfillment/paypal-webhook-provision.mjs";
@@ -115,6 +115,13 @@ export default {
       // details ever appear in this response.
       return respond(report.httpStatus,{verified:report.verified,code:report.code,
         check:"paypal-live-oauth",paymentsEnabled:false});
+    }
+    if(url.pathname==="/internal/verify-pilot-private-storage"){
+      if(request.method!=="POST")return respond(405,{verified:false});
+      const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
+      if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
+      try{return respond(200,await verifyPilotPrivateStorage(env));}
+      catch{return respond(502,{verified:false,code:"PILOT_STORAGE_VERIFICATION_FAILED"});}
     }
     if(url.pathname==="/internal/audit-private-audio"){
       if(request.method!=="POST")return respond(405,{verified:false});
