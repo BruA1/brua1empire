@@ -1,0 +1,70 @@
+name: Commercial launch evidence — read only
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/commercial-launch-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify production release gates and existing sandbox renewal evidence
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+        shell: bash
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os,json,urllib.request,urllib.parse,urllib.error,re
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"]
+          token=os.environ["CLOUDFLARE_D1_API_TOKEN"]
+          assert re.fullmatch(r"[a-f0-9]{32}",account) and token
+          base="https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database"
+          def call(path,body=None):
+              request=urllib.request.Request(base+path,data=json.dumps(body).encode() if body else None,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(request,timeout=25) as r: data=json.load(r)
+              except urllib.error.HTTPError as e: raise SystemExit("D1 read failed: HTTP "+str(e.code)) from None
+              assert data.get("success") is True, "D1 read not successful"
+              return data["result"]
+          def db(name):
+              found=[x for x in call("?name="+urllib.parse.quote(name)) if x.get("name")==name]
+              assert len(found)==1 and re.fullmatch(r"[a-f0-9-]{36}",found[0]["uuid"]),"Exact database not found"
+              return found[0]["uuid"]
+          def rows(database,sql):
+              assert sql.startswith("SELECT ") and ";" not in sql
+              r=call("/"+database+"/query",{"sql":sql,"params":[]})
+              assert len(r)==1 and r[0].get("success") is True
+              return r[0]["results"]
+          def report(label,yes):
+              print("- "+label+": "+("VERIFIED" if yes else "NOT YET VERIFIED"))
+          orders=db("brua1-orders-production")
+          network=db("brua1-music-network")
+          sandbox=db("brua1-orders-sandbox")
+          assert len({orders,network,sandbox})==3
+          print("## Instrumental launch")
+          p=rows(orders,"SELECT COUNT(*) AS n, COALESCE(SUM(sale_enabled),0) AS enabled, COALESCE(SUM(rights_cleared),0) AS rights, COALESCE(SUM(independent_qa_pass),0) AS qa, COALESCE(SUM(CASE WHEN product_id IN ('BRUA1-INS-0004','BRUA1-INS-0019','BRUA1-INS-0026') THEN 1 ELSE 0 END),0) AS held FROM commerce_products")[0]
+          a=rows(orders,"SELECT COUNT(*) AS n, COALESCE(SUM(private_r2_qa_pass),0) AS private_qa, COALESCE(SUM(rights_cleared),0) AS rights, COALESCE(SUM(independent_qa_pass),0) AS qa FROM commerce_audio_assets")[0]
+          t=rows(orders,"SELECT COUNT(*) AS n FROM commerce_approved_terms WHERE version LIKE 'BRUA1-LEGAL-APPROVED-%'")[0]
+          report("Expected 36 eligible products; no held tracks",p["n"]==36 and p["held"]==0)
+          report("All products marked rights-cleared",p["n"]==36 and p["rights"]==36)
+          report("All products independently QA-approved",p["n"]==36 and p["qa"]==36)
+          report("72 private file mappings passed storage QA",a["n"]==72 and a["private_qa"]==72)
+          report("All assets marked rights-cleared",a["n"]==72 and a["rights"]==72)
+          report("All assets independently QA-approved",a["n"]==72 and a["qa"]==72)
+          report("Approved agreement record present (not legal review proof)",t["n"]>0)
+          report("All 36 products sale-enabled",p["enabled"]==36)
+          print("## Recurring memberships")
+          plans=rows(network,"SELECT cycle,price_cents,currency,enrollment_enabled FROM network_billing_plans ORDER BY cycle")
+          report("Exact monthly and annual price mappings",[(x["cycle"],x["price_cents"],x["currency"]) for x in plans]==[("annual",4999,"USD"),("monthly",499,"USD")])
+          report("Both plan enrollment flags enabled",len(plans)==2 and all(x["enrollment_enabled"]==1 for x in plans))
+          exists=rows(sandbox,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='network_daily_renewal_qa'")[0]["n"]
+          daily=rows(sandbox,"SELECT provider_subscription_id IS NOT NULL AS started, first_transaction_id IS NOT NULL AS first_verified, renewal_transaction_id IS NOT NULL AS renewal_verified, COALESCE(renewal_access_until,0)>COALESCE(first_access_until,0) AS extension FROM network_daily_renewal_qa WHERE singleton=1") if exists else []
+          report("Finite sandbox renewal test initialized",bool(daily and daily[0]["started"]))
+          report("Sandbox first settled payment recorded",bool(daily and daily[0]["first_verified"]))
+          report("Sandbox renewal recorded with access extension",bool(daily and daily[0]["renewal_verified"] and daily[0]["extension"]))
+          print("Read-only evidence; no order creation, charges, member records, asset keys, provider IDs, terms text, or database writes. External legal, tax, signed payment and delivery checks remain distinct.")
+          PY
