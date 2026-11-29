@@ -73,6 +73,12 @@ test("sandbox registers all ten events, verifies signature, automatically grants
  assert.equal((await (await refundRequest()).json()).refundConfirmed,true);assert.equal(refundCalls,1);
  assert.equal(db.prepare("SELECT status FROM network_memberships WHERE member_id='m'").get().status,"SUSPENDED");
  assert.equal(db.prepare("SELECT access_until FROM network_memberships WHERE member_id='m'").get().access_until,0);
+ const beforeCount=db.prepare("SELECT COUNT(*) AS n FROM network_chat_messages").get().n;
+ const chat=await handleNetworkSandbox({env,path:"/api/network-test/chat",data:{sessionToken:token,cycle:"monthly"},origin:new URL(url).origin,paypal});
+ assert.equal(chat.status,200);
+ assert.deepEqual(await chat.json(),{sandbox:true,communityUnlocked:false,authorizationStatus:401,reason:"ACTIVE_MEMBERSHIP_REQUIRED"});
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM network_chat_messages").get().n,beforeCount);
+
  }finally{db.close();}
 });
 
