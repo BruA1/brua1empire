@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - "workers/brua1-checkout-production/**"
+      - "fulfillment/zoho-receipts.mjs"
+      - "tests/zoho-receipts.test.mjs"
       - "fulfillment/seed-private-assets.mjs"
       - "fulfillment/audit-private-audio.mjs"
       - "fulfillment/network-paypal-plans.mjs"
@@ -32,6 +34,8 @@ on:
     branches: [main]
     paths:
       - "workers/brua1-checkout-production/**"
+      - "fulfillment/zoho-receipts.mjs"
+      - "tests/zoho-receipts.test.mjs"
       - "fulfillment/seed-private-assets.mjs"
       - "fulfillment/audit-private-audio.mjs"
       - "fulfillment/network-paypal-plans.mjs"
@@ -74,7 +78,7 @@ jobs:
       - name: Verify live checkout Worker is hard-locked and contains no secrets
         run: |
           node --check workers/brua1-checkout-production/index.mjs
-          node --test tests/live-paypal-credential-holder.test.mjs tests/live-paypal-oauth-probe.test.mjs tests/storage-probe.test.mjs tests/production-checkout-routes.test.mjs tests/production-checkout-service.test.mjs tests/production-checkout-ledger.integration.test.mjs tests/paypal-webhook-provision.test.mjs tests/paypal-merchant-probe.test.mjs tests/private-audio-header.test.mjs tests/network-paypal-plans.test.mjs
+          node --test tests/zoho-receipts.test.mjs tests/live-paypal-credential-holder.test.mjs tests/live-paypal-oauth-probe.test.mjs tests/storage-probe.test.mjs tests/production-checkout-routes.test.mjs tests/production-checkout-service.test.mjs tests/production-checkout-ledger.integration.test.mjs tests/paypal-webhook-provision.test.mjs tests/paypal-merchant-probe.test.mjs tests/private-audio-header.test.mjs tests/network-paypal-plans.test.mjs
           ! grep -Eq '^\[\[(d1_databases|r2_buckets)\]\]|^route\s*=' workers/brua1-checkout-production/wrangler.toml
           grep -Fq 'CHECKOUT_ROUTES_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
           grep -Fq 'LIVE_CHECKOUT_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
