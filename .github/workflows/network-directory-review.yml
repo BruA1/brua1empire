@@ -5,6 +5,8 @@ on:
       - 'music-network.*'
       - 'workers/brua1-music-network/**'
       - 'tests/music-network.test.mjs'
+      - 'tests/network-sandbox-webhook.test.mjs'
+      - 'workers/brua1-checkout-sandbox/**'
       - '.github/workflows/network-directory-review.yml'
 permissions:
   contents: read
@@ -17,4 +19,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/music-network.test.mjs tests/network-subscription-entitlement.test.mjs tests/network-enrollment.test.mjs tests/network-paypal-broker.test.mjs
+      - run: node --test tests/music-network.test.mjs tests/network-subscription-entitlement.test.mjs tests/network-enrollment.test.mjs tests/network-paypal-broker.test.mjs tests/network-sandbox-webhook.test.mjs
