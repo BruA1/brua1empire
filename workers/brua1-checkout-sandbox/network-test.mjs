@@ -1,7 +1,7 @@
 // Real PayPal SANDBOX test, guarded by existing checkout test key and sandbox-only environment.
 // Shared membership enrollment/entitlement modules; isolated network_ tables in sandbox D1.
 import {NETWORK_EVENTS,drainNetworkInbox} from "../brua1-music-network/reconcile-inbox.mjs";
-import {beginEnrollment,refreshEnrollment,cancelEnrollment} from "../brua1-music-network/enrollment.mjs";
+import {beginEnrollment} from "../brua1-music-network/enrollment.mjs";
 import {redeemInvite} from "../brua1-music-network/auth.mjs";
 import {networkRoute} from "../brua1-music-network/index.mjs";
 const name="BruA1 Music Network SANDBOX QA",planName=name+" Monthly",version="SANDBOX-QA-ONLY";
@@ -147,7 +147,16 @@ export async function handleNetworkSandbox({env,path,data,origin,paypal}){
   const events=await first(db,"SELECT COUNT(*) AS n FROM network_verified_inbox WHERE status='RECONCILED' AND (resource_id=? OR subscription_hint=?)",binding?.provider_subscription_id||"",binding?.provider_subscription_id||"");
   return json({sandbox:true,status:membership?.status||"WAITING_FOR_SIGNED_WEBHOOK",accessUntil:membership?.access_until||0,signedEventsReconciled:events?.n||0});
  }
- if(path==="/api/network-test/cancel"){if(data.confirm!==true)return json({error:"Confirmation required"},400);return json({sandbox:true,...await cancelEnrollment(db,broker,member.id,now)});}
+ if(path==="/api/network-test/cancel"){
+  if(data.confirm!==true)return json({error:"Confirmation required"},400);
+  const row=await first(db,"SELECT provider_subscription_id,provider_plan_id,custom_id FROM network_enrollments WHERE member_id=?",member.id);
+  if(!row?.provider_subscription_id)throw Error("No subscription");
+  const binding={subscriptionId:row.provider_subscription_id,planId:row.provider_plan_id,customId:row.custom_id};
+  await broker.cancelSubscription(binding);
+  const read=await broker.readSubscription(binding);
+  // Do not refresh entitlement here: the signed callback and queue must perform the change.
+  return json({sandbox:true,cancellationConfirmed:["CANCELLED","EXPIRED"].includes(read.subscription?.status),waitingForSignedWebhook:true});
+ }
  if(path==="/api/network-test/chat"){
   const r=await networkRoute(new Request("https://internal.invalid/api/network/chat",{method:"POST",headers:{Origin:"https://brua1.com",Authorization:"Bearer "+data.sessionToken,"Content-Type":"application/json"},body:JSON.stringify({channel:"general",body:"Verified sandbox subscription QA message"})}),{NETWORK_DB:db,NETWORK_MEMBER_API_ENABLED:"true"});
   return json({sandbox:true,communityUnlocked:r.status===201},r.status);
