@@ -24,7 +24,7 @@ test("sandbox registers all ten events, verifies signature, automatically grants
   if(path==="/v1/notifications/webhooks"&&method==="POST"){created++;w={id:webhookId,...body};return w;}
   if(path==="/v1/notifications/webhooks/"+webhookId&&method==="GET")return w;
   if(path==="/v1/notifications/verify-webhook-signature"){assert.equal(body.webhook_id,webhookId);return {verification_status:verified?"SUCCESS":"FAILURE"};}
-  if(path==="/v1/billing/subscriptions/"+sub)return {id:sub,plan_id:plan,custom_id:custom,status:subscriptionStatus,billing_info:{failed_payments_count:0,outstanding_balance:{currency_code:"USD",value:"0.00"},last_payment:{time:last,amount:{currency_code:"USD",value:"4.99"}},next_billing_time:next}};
+  if(path==="/v1/billing/subscriptions/"+sub)return {id:sub,plan_id:plan,custom_id:custom,status:subscriptionStatus,billing_info:{failed_payments_count:0,outstanding_balance:{currency_code:"USD",value:"0.0"},last_payment:{time:last,amount:{currency_code:"USD",value:"4.99"}},next_billing_time:next}};
   if(path.startsWith("/v1/billing/subscriptions/"+sub+"/transactions?"))return {transactions:[{id:saleId,status:paymentStatus,time:last,amount_with_breakdown:{gross_amount:{currency_code:"USD",value:"4.99"}}}]};
   if(path==="/v1/payments/refund/"+refundId)return {id:refundId,state:"completed",sale_id:saleId};
   if(path==="/v1/payments/sale/"+saleId)return {id:saleId,billing_agreement_id:sub};
