@@ -9,6 +9,11 @@ on:
       - "fulfillment/paypal-webhook-provision.mjs"
       - "tests/paypal-webhook-provision.test.mjs"
       - "fulfillment/network-paypal-broker.mjs"
+      - "fulfillment/production-network-reconciliation.mjs"
+      - "fulfillment/network-inbox-production.sql"
+      - "workers/brua1-music-network/reconcile-inbox.mjs"
+      - "scripts/generate-locked-storage-config.py"
+      - "tests/production-network-reconciliation.test.mjs"
       - "tests/network-paypal-plans.test.mjs"
       - "tests/network-enrollment.test.mjs"
       - "tests/network-subscription-entitlement.test.mjs"
@@ -33,6 +38,11 @@ on:
       - "fulfillment/paypal-webhook-provision.mjs"
       - "tests/paypal-webhook-provision.test.mjs"
       - "fulfillment/network-paypal-broker.mjs"
+      - "fulfillment/production-network-reconciliation.mjs"
+      - "fulfillment/network-inbox-production.sql"
+      - "workers/brua1-music-network/reconcile-inbox.mjs"
+      - "scripts/generate-locked-storage-config.py"
+      - "tests/production-network-reconciliation.test.mjs"
       - "tests/network-paypal-plans.test.mjs"
       - "tests/network-enrollment.test.mjs"
       - "tests/network-subscription-entitlement.test.mjs"
@@ -69,7 +79,7 @@ jobs:
           grep -Fq 'CHECKOUT_ROUTES_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
           grep -Fq 'LIVE_CHECKOUT_ENABLED = "false"' workers/brua1-checkout-production/wrangler.toml
       - name: Verify membership enrollment and recurring payment entitlement with isolated fixtures
-        run: node --test tests/network-enrollment.test.mjs tests/network-subscription-entitlement.test.mjs
+        run: node --test tests/network-enrollment.test.mjs tests/network-subscription-entitlement.test.mjs tests/network-paypal-broker.test.mjs tests/production-network-reconciliation.test.mjs
   deploy-locked-only:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: qa
@@ -97,6 +107,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
         run: python3 scripts/generate-locked-storage-config.py checkout
+      - name: Apply additive subscription inbox schema to existing production orders database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@4 d1 execute brua1-orders-production --remote --file=fulfillment/network-inbox-production.sql --config workers/brua1-checkout-production/wrangler.bound.toml
       - name: Publish locked-down Live credential destination only — no charges
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -182,6 +198,8 @@ jobs:
           # No subscription creation, no charges, no entitlement writes.
           COVERAGE="$(curl --silent --show-error --fail-with-body --max-time 60 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/extend-network-webhook")"
           COVERAGE="$COVERAGE" python3 -c 'import json,os; x=json.loads(os.environ["COVERAGE"]); assert x["verified"] and x["commerceEventsPreserved"] and x["subscriptionEventCoverageComplete"] and x["registeredSubscriptionEvents"]==10 and not x["missingSubscriptionEvents"]; print("VERIFIED: ten live subscription notifications registered on existing webhook; original commerce events preserved. Billing remains locked.")'
+          BINDING="$(curl --silent --show-error --fail-with-body --max-time 30 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/audit-network-reconciliation")"
+          BINDING="$BINDING" python3 -c 'import json,os;x=json.loads(os.environ["BINDING"]);assert x["verified"] and x["queueReady"] and x["reconciliationEnabled"] and not x["enrollmentEnabled"];print("VERIFIED: production subscription queue and isolated membership database bound; reconciliation enabled, paid enrollment locked. Existing bound enrollments:",x["boundEnrollments"])'
           rm -f "$RUNNER_TEMP/network-plan-mappings.json"
 
       - name: Confirm founding beta still operational and billing remains disabled

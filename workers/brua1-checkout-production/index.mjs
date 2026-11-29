@@ -1,3 +1,4 @@
+import {checkProductionNetworkBinding,processProductionNetworkInbox} from "../../fulfillment/production-network-reconciliation.mjs";
 import {networkProviderOperation} from "../../fulfillment/network-paypal-broker.mjs";
 import {provisionNetworkPlans,auditActiveNetworkPlans} from "../../fulfillment/network-paypal-plans.mjs";
 import {auditPrivateAudio} from "../../fulfillment/audit-private-audio.mjs";
@@ -97,6 +98,9 @@ export async function paypalLiveAuthProbe(env,transport){
 }
 
 export default {
+  async scheduled(_event,env){
+    if(env.NETWORK_RECONCILIATION_ENABLED==="true")await processProductionNetworkInbox(env);
+  },
   async fetch(request,env) {
     const url = new URL(request.url);
     if(url.pathname==="/internal/verify-storage")return probeStorage(request,env,false);
@@ -161,6 +165,14 @@ export default {
       if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
       try{return respond(200,await verifyLiveMerchant(env,"merchant-check-"+bearer.slice(0,13)));}
       catch{return respond(502,{verified:false,code:"MERCHANT_VERIFICATION_FAILED"});}
+    }
+    if(url.pathname==="/internal/audit-network-reconciliation"){
+      if(request.method!=="POST")return respond(405,{verified:false});
+      const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
+      if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
+      if(env.NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED!=="false"||env.LIVE_CHECKOUT_ENABLED!=="false")return respond(503,{verified:false,code:"PRELAUNCH_GATE_NOT_LOCKED"});
+      try{return respond(200,await checkProductionNetworkBinding(env));}
+      catch{return respond(502,{verified:false,code:"NETWORK_BINDING_AUDIT_FAILED"});}
     }
     if(url.pathname==="/internal/extend-network-webhook"){
       if(request.method!=="POST")return respond(405,{verified:false});

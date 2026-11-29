@@ -2,7 +2,15 @@ import {PLANS,verifyPlan} from "./network-paypal-plans.mjs";
 const BASE="https://api-m.paypal.com",RETURN="https://brua1.com/music-network.html";
 const planRE=/^P-[A-Z0-9]{24}$/,subRE=/^I-[A-Z0-9]{8,32}$/,uuidRE=/^[a-f0-9-]{36}$/;
 export async function networkProviderOperation(env,action,x,transport=fetch){
- if(env.PAYPAL_ENVIRONMENT!=="live"||env.NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED!=="true"||!env.PAYPAL_CLIENT_ID||!env.PAYPAL_CLIENT_SECRET)throw Error("Billing closed");
+ return operation(env,action,x,transport,false);
+}
+// Only called from the signed-inbox consumer, never exposed as a public broker action.
+export function productionReconciliationBroker(env,transport=fetch){
+ return {readSubscription:x=>operation(env,"read",x,transport,true),resolveSale:x=>operation(env,"resolveSale",x,transport,true)};
+}
+async function operation(env,action,x,transport,reconciliation){
+ if(env.PAYPAL_ENVIRONMENT!=="live"||!env.PAYPAL_CLIENT_ID||!env.PAYPAL_CLIENT_SECRET||
+  (reconciliation?env.NETWORK_RECONCILIATION_ENABLED!=="true"||!["read","resolveSale"].includes(action):env.NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED!=="true"||action==="resolveSale"))throw Error("Billing closed");
  const a=await transport(BASE+"/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(env.PAYPAL_CLIENT_ID+":"+env.PAYPAL_CLIENT_SECRET),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});
  if(!a.ok)throw Error("Provider authentication failed");
  const token=(await a.json()).access_token;if(!token)throw Error("Provider authentication failed");
@@ -10,6 +18,19 @@ export async function networkProviderOperation(env,action,x,transport=fetch){
   const r=await transport(BASE+path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json",Prefer:"return=representation",...(id?{"PayPal-Request-Id":id}:{})},...(body?{body:JSON.stringify(body)}:{})});
   if(!r.ok)throw Error("Provider unavailable");
   return r.status===204?{}:r.json();
+ }
+ if(action==="resolveSale"){
+  const valid=id=>typeof id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(id);
+  let id=x.resource_id;
+  if(!valid(id)||!["PAYMENT.SALE.COMPLETED","PAYMENT.SALE.REFUNDED","PAYMENT.SALE.REVERSED"].includes(x.event_type))throw Error("Invalid sale reference");
+  if(x.event_type==="PAYMENT.SALE.REFUNDED"){
+   const r=await call("/v1/payments/refund/"+id);
+   if(r.id!==id||!["completed","COMPLETED"].includes(r.state)||!valid(r.sale_id))return null;
+   id=r.sale_id;
+  }
+  const sale=await call("/v1/payments/sale/"+id);
+  if(sale.id!==id)return null;
+  return {saleId:id,subscriptionId:subRE.test(sale.billing_agreement_id||"")?sale.billing_agreement_id:null};
  }
  if(action==="create"){
   if(!planRE.test(x.planId||"")||!uuidRE.test(x.customId||"")||!uuidRE.test(x.requestId||""))throw Error("Invalid binding");
