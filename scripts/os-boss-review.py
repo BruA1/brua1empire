@@ -3,6 +3,7 @@ import json, os, re, subprocess, sys, urllib.request
 BASELINE="d875ead35ca782c6e552cfcf4466abe6b3b474c5"
 PREFIX="workers/brua1-owner-admin/"
 EXTRA={"tests/owner-admin.test.mjs","scripts/activate-owner-admin.py"}
+ADMIN_ALLOWED={PREFIX+name for name in ("dashboard.mjs","index.mjs","commands.mjs","registry.mjs","auth.mjs","commands-schema.sql")}|{"tests/owner-admin.test.mjs"}
 POLICY={"scripts/os-boss-review.py",".github/workflows/os-boss-review.yml",".github/workflows/activate-owner-admin.yml",".github/workflows/owner-admin-review.yml","scripts/os-agent-proposal.py",".github/workflows/os-agent-proposals.yml",".github/CODEOWNERS","CODEOWNERS","docs/os-boss-approval.md"}
 def backend(path):
     return path in EXTRA or (path.startswith(PREFIX) and path!=PREFIX+"dashboard.mjs")
@@ -10,6 +11,12 @@ def protected(path):
     return backend(path) or path in POLICY
 def require(condition,reason):
     if not condition: raise RuntimeError(reason)
+def admin_scope(pr,files,admin_login,boss_login):
+    if not admin_login:return
+    require(admin_login.lower()!=boss_login.lower(),"Secretary and Boss identities must be distinct")
+    if pr["user"]["login"].lower()!=admin_login.lower():return
+    for f in files:
+        require(f["filename"] in ADMIN_ALLOWED and (not f.get("previous_filename") or f["previous_filename"] in ADMIN_ALLOWED),"Secretary may modify Executive Command Center source only")
 def api(path):
     require(path.startswith("/repos/BruA1/brua1empire/"),"Repository scope violation")
     token=os.environ.get("GH_TOKEN")
@@ -53,6 +60,7 @@ def check_pr(number):
     require(pr["base"]["ref"]=="main","Not main-targeted")
     files=pages(root+"/files")
     require(len(files)==pr["changed_files"],"Incomplete PR file evidence")
+    admin_scope(pr,files,os.getenv("OS_ADMIN_DEVELOPER_LOGIN",""),os.getenv("OS_BOSS_REVIEWER_LOGIN",""))
     if not any(protected(f["filename"]) or protected(f.get("previous_filename","")) for f in files):
         print("PASS: No protected backend or review-policy files changed");return
     approval(pr,pages(root+"/reviews"),os.getenv("OS_BOSS_REVIEWER_LOGIN",""))
@@ -87,7 +95,13 @@ def selftest():
     try: approval({**p,"merged_at":"2026-11-28T00:00:00Z"},[good],"boss-agent")
     except RuntimeError: pass
     else: raise AssertionError("Post-merge approval accepted")
-    print("PASS: valid, missing, stale, self, revoked approvals and scope tests")
+    for path in ADMIN_ALLOWED:
+        admin_scope(p,[{"filename":path}],"admin-agent","boss-agent")
+    for f in [{"filename":"index.html"},{"filename":"workers/brua1-music-network/index.mjs"},{"filename":".github/workflows/activate-owner-admin.yml"},{"filename":PREFIX+"index.mjs","previous_filename":"shop.html"},{"filename":"scripts/os-boss-review.py"}]:
+        try: admin_scope(p,[f],"admin-agent","boss-agent")
+        except RuntimeError: pass
+        else: raise AssertionError("Secretary outside-scope file accepted")
+    print("PASS: exact approval and Executive Command Center-only scope tests")
 if __name__=="__main__":
     try:
         if sys.argv[1]=="--self-test":selftest()
