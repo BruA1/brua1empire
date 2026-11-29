@@ -1,3 +1,4 @@
+import {probePilotDelivery} from "../../fulfillment/pilot-delivery-probe.mjs";
 import {probeZohoReceipt} from "../../fulfillment/zoho-receipts.mjs";
 import {checkProductionNetworkBinding,processProductionNetworkInbox} from "../../fulfillment/production-network-reconciliation.mjs";
 import {networkProviderOperation} from "../../fulfillment/network-paypal-broker.mjs";
@@ -123,6 +124,13 @@ export default {
       // details ever appear in this response.
       return respond(report.httpStatus,{verified:report.verified,code:report.code,
         check:"paypal-live-oauth",paymentsEnabled:false});
+    }
+    if(url.pathname==="/internal/probe-pilot-delivery"){
+      if(request.method!=="POST")return respond(405,{verified:false});
+      const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
+      if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
+      try{return respond(200,await probePilotDelivery(env));}
+      catch{return respond(502,{verified:false,code:"PILOT_DELIVERY_PROBE_FAILED"});}
     }
     if(url.pathname==="/internal/verify-pilot-private-storage"){
       if(request.method!=="POST")return respond(405,{verified:false});
