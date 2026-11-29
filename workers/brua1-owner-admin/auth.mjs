@@ -10,7 +10,7 @@ export async function authorized(request,env,{transport=fetch,now=Math.floor(Dat
   const parts=jwt.split(".");if(parts.length!==3)return false;
   const h=parse(parts[0]),p=parse(parts[1]);
   if(h.alg!=="RS256"||typeof h.kid!=="string"||h.kid.length>128||p.iss!==issuer||!Array.isArray(p.aud)||!p.aud.includes(aud)||p.type!=="app"||typeof p.sub!=="string"||!p.sub||typeof p.email!=="string"||p.email.toLowerCase()!==email.trim().toLowerCase()||!Number.isSafeInteger(p.exp)||p.exp<=now||!Number.isSafeInteger(p.iat)||p.iat>now+30||(p.nbf!==undefined&&(!Number.isSafeInteger(p.nbf)||p.nbf>now)))return false;
-  const res=await transport(issuer+"/cdn-cgi/access/certs",{redirect:"error",headers:{Accept:"application/json"}});
+  const res=await transport(issuer+"/cdn-cgi/access/certs",{redirect:"manual",headers:{Accept:"application/json"}});
   if(!res.ok)return false;const keys=(await res.json()).keys;if(!Array.isArray(keys))return false;
   const candidates=keys.filter(k=>k.kid===h.kid&&k.kty==="RSA"&&(!k.alg||k.alg==="RS256"));if(candidates.length!==1)return false;
   const key=await crypto.subtle.importKey("jwk",candidates[0],{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
