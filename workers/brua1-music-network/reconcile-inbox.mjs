@@ -42,7 +42,7 @@ export async function reconcileNetworkInboxReference(env,broker,reference,now){
   const result=await refreshEnrollment(db,readBroker,row.member_id,now);
   const positive=["BILLING.SUBSCRIPTION.CREATED","BILLING.SUBSCRIPTION.ACTIVATED","BILLING.SUBSCRIPTION.UPDATED","PAYMENT.SALE.COMPLETED"].includes(type);
   if(positive&&result.status==="PAST_DUE")return {outcome:result.reason||"PAYMENT_READBACK_PENDING",status:result.status};
-  return {outcome:"RECONCILED",status:result.status,accessUntil:result.accessUntil};
+  return {outcome:"RECONCILED",status:result.status,accessUntil:result.accessUntil,subscriptionId:sub};
  }catch(e){if(e.message==="PAYMENT_READBACK_PENDING")return {outcome:"PAYMENT_READBACK_PENDING"};throw e;}
 }
 // Bounded retry queue. Failed or unbound events remain pending with retry backoff.
@@ -56,7 +56,7 @@ export async function drainNetworkInbox(env,broker,now){
   let result;
   try{result=await reconcileNetworkInboxReference(env,broker,row,now);}catch{result={outcome:"RETRY_REQUIRED"};}
   const done=result.outcome==="RECONCILED";
-  await stmt(db,"UPDATE network_verified_inbox SET status=?,attempts=attempts+1,next_attempt_at=?,outcome=? WHERE event_id=? AND attempts=? AND status='NETWORK_RECONCILE_REQUIRED'",done?"RECONCILED":"NETWORK_RECONCILE_REQUIRED",now+Math.min(3600,30*2**Math.min(row.attempts,7)),result.outcome,row.event_id,row.attempts).run();
+  await stmt(db,"UPDATE network_verified_inbox SET status=?,attempts=attempts+1,next_attempt_at=?,outcome=?,subscription_hint=COALESCE(subscription_hint,?) WHERE event_id=? AND attempts=? AND status='NETWORK_RECONCILE_REQUIRED'",done?"RECONCILED":"NETWORK_RECONCILE_REQUIRED",now+Math.min(3600,30*2**Math.min(row.attempts,7)),result.outcome,result.subscriptionId||null,row.event_id,row.attempts).run();
   if(done)reconciled++;else pending++;
  }
  return {reconciled,pending};
