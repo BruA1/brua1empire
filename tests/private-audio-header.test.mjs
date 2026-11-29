@@ -13,12 +13,11 @@ test("audit refuses unlocked production",async()=>assert.rejects(auditPrivateAud
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {sha256} from "../fulfillment/production-checkout-service.mjs";
-test("full pilot storage proof sets only the storage flag and hashes, never authorizes sale",async()=>{
+for(const id of ["BRUA1-INS-0001","BRUA1-INS-0002"])test("full track storage proof sets only the storage flag and hashes: "+id,async()=>{
  const sql=new DatabaseSync(":memory:");
  try{
  sql.exec(readFileSync("fulfillment/commerce-schema-staging.sql","utf8"));
- const id="BRUA1-INS-0001";
- sql.prepare("INSERT INTO commerce_products(product_id,title) VALUES(?,?)").run(id,"108 in the Shade");
+ sql.prepare("INSERT INTO commerce_products(product_id,title) VALUES(?,?)").run(id,id==="BRUA1-INS-0001"?"108 in the Shade":"Another fixture");
  const assets={mp3:new Uint8Array(4096),wav:new Uint8Array(4096)};
  assets.mp3.set(new TextEncoder().encode("ID3"));
  assets.wav.set(new TextEncoder().encode("RIFF0000WAVE"));
@@ -34,14 +33,16 @@ test("full pilot storage proof sets only the storage flag and hashes, never auth
  const bucket={head:async()=>({size:4096,etag:"fixture"}),get:async key=>{const bytes=assets[key.slice(8)];return {size:4096,etag:"fixture",arrayBuffer:async()=>broken&&key.endsWith("wav")?bytes.buffer.slice(0,100):bytes.buffer}}};
  const env={ORDERS_DB:db,INSTRUMENTAL_MASTERS:bucket,LIVE_CHECKOUT_ENABLED:"false",CHECKOUT_ROUTES_ENABLED:"false",REAL_AUDIO_DELIVERY_ENABLED:"false",LICENSE_ISSUANCE_ENABLED:"false"};
  const flags=()=>sql.prepare("SELECT private_r2_qa_pass,rights_cleared,independent_qa_pass,content_sha256 FROM commerce_audio_assets ORDER BY format").all();
- await assert.rejects(verifyPilotPrivateStorage(env,{expected}),/incomplete/);
+ await assert.rejects(verifyPilotPrivateStorage(env,{expected,id}),/incomplete/);
  assert.ok(flags().every(a=>a.private_r2_qa_pass===0&&a.content_sha256===null));
  broken=false;
- assert.equal((await verifyPilotPrivateStorage(env,{expected})).storageQaRecorded,true);
+ assert.equal((await verifyPilotPrivateStorage(env,{expected,id})).storageQaRecorded,true);
  assert.ok(flags().every(a=>a.private_r2_qa_pass===1&&a.rights_cleared===0&&a.independent_qa_pass===0&&/^[a-f0-9]{64}$/.test(a.content_sha256)));
  assert.equal(sql.prepare("SELECT sale_enabled FROM commerce_products").get().sale_enabled,0);
- await assert.rejects(verifyPilotPrivateStorage({...env,LIVE_CHECKOUT_ENABLED:"true"},{expected}),/Release lock/);
+ await assert.rejects(verifyPilotPrivateStorage({...env,LIVE_CHECKOUT_ENABLED:"true"},{expected,id}),/Release lock/);
  assets.mp3[100]=1;
- await assert.rejects(verifyPilotPrivateStorage(env,{expected}),/content changed/);
+ await assert.rejects(verifyPilotPrivateStorage(env,{expected,id}),/content changed/);
  }finally{sql.close();}
 });
+
+test("held and unlisted tracks cannot reach private storage",async()=>{const env={LIVE_CHECKOUT_ENABLED:"false",CHECKOUT_ROUTES_ENABLED:"false",REAL_AUDIO_DELIVERY_ENABLED:"false",LICENSE_ISSUANCE_ENABLED:"false",ORDERS_DB:{prepare(){throw Error("Unexpected DB access")}}};for(const id of ["BRUA1-INS-0004","BRUA1-INS-0019","BRUA1-INS-0026","BRUA1-INS-9999"])await assert.rejects(verifyPilotPrivateStorage(env,{id}),/Track not in eligible manifest/);});
