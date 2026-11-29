@@ -19,7 +19,13 @@ export async function sendZohoMail(env,{recipient,subject,text,reference,attachm
  if(r.ok&&data?.message==="OK"&&Array.isArray(data.data)&&data.data.length===1&&data.data[0].code==="EM_104"&&typeof data.request_id==="string"&&data.request_id)return {accepted:true,code:"ZOHO_ACCEPTED"};
  const error=data?.error?.code||data?.code||data?.data?.error_code;
  if(error==="TM_7001")return {accepted:false,code:"ZOHO_DUPLICATE_REVIEW"};
- return {accepted:false,code:r.status===401||r.status===403?"ZOHO_AUTH_OR_SENDER_DENIED":typeof error==="string"&&/^TM_\d{4}$/.test(error)?error:"ZOHO_REQUEST_NOT_VERIFIED"};
+ // Only documented, enumerated error codes leave this Worker; no response
+ // messages, target values, credentials, recipient data or request bodies.
+ const known=new Set(["SERR_157","SERR_156","SM_111","SM_113","SM_128","SM_133","SMI_115","AE_101","LE_101","LE_102","SM_101","SM_120","GE_102"]);
+ const details=[...(Array.isArray(data?.error?.details)?data.error.details.slice(0,10):[]),...(Array.isArray(data?.data?.details)?data.data.details.slice(0,10):[])];
+ const subcode=details.map(d=>d?.code).find(c=>known.has(c))||null;
+ const providerCode=typeof error==="string"&&/^TM_\d{4}$/.test(error)?error:null;
+ return {accepted:false,code:r.status===401||r.status===403?"ZOHO_AUTH_OR_SENDER_DENIED":providerCode||"ZOHO_REQUEST_NOT_VERIFIED",httpStatus:r.status,providerCode,subcode};
 }
 // Explicitly operator-authorized synthetic receipt. Fixed sender and recipient;
 // no caller-supplied email, order, attachment, or access to private audio.

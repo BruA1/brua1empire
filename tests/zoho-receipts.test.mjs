@@ -21,3 +21,5 @@ test("locked test only, reject missing token and uncertain response, no raw prov
  assert.deepEqual(await probeZohoReceipt(env,ref,()=>new Response(null,{status:307,headers:{Location:"https://example.invalid/"}})),{accepted:false,code:"ZOHO_REDIRECT_BLOCKED"});
  const noAuth=await worker.fetch(new Request("https://test.invalid/internal/verify-zoho-receipt",{method:"POST"}),env);assert.equal(noAuth.status,401);
 });
+
+test("Zoho denial diagnostic preserves only allowlisted codes and status",async()=>{const r=await probeZohoReceipt(env,ref,()=>Response.json({error:{code:"TM_4001",message:"Sensitive provider response",details:[{code:"SERR_157",target_value:"fake-secret"},{code:"UNKNOWN_SECRET"}]}},{status:401}));assert.deepEqual(r,{accepted:false,code:"ZOHO_AUTH_OR_SENDER_DENIED",httpStatus:401,providerCode:"TM_4001",subcode:"SERR_157"});assert.ok(!JSON.stringify(r).includes("fake-secret"));});
