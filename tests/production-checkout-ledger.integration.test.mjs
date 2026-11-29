@@ -102,3 +102,27 @@ test("verified full refund blocks delivery, revokes license, deduplicates reconc
  assert.equal((await reconcileVerifiedEvent(f.env,event,verification,"fake",()=>{throw Error("duplicate must not call provider")})).status,"REFUND_RECONCILED");
  f.sqlite.close();
 });
+
+test("signed subscription notifications queue once, never grant access, and reject forged events",async()=>{
+ const f=await fixture();
+ try{
+  const headers=new Headers({"paypal-transmission-id":"x","paypal-transmission-time":"x","paypal-cert-url":"https://example.invalid","paypal-auth-algo":"x","paypal-transmission-sig":"x"});
+  const {SUBSCRIPTION_EVENTS}=await import("../fulfillment/paypal-webhook-provision.mjs");
+  const env={...f.env,LIVE_CHECKOUT_ENABLED:"false",CHECKOUT_ROUTES_ENABLED:"false",NETWORK_SUBSCRIPTION_ENROLLMENT_ENABLED:"false",WEBHOOK_RECONCILIATION_ENABLED:"true"};
+  for(const [i,type] of SUBSCRIPTION_EVENTS.entries()){
+   const event={id:"NETEVENT"+i,event_type:type,resource:{id:"RESOURCE"+i,subscriber:{email_address:"private@example.invalid"}}};
+   const result=await receiveVerifiedWebhook(env,headers,event,f.transport);
+   assert.equal(result.network,true);
+   await receiveVerifiedWebhook(env,headers,event,f.transport);
+  }
+  const rows=f.sqlite.prepare("SELECT * FROM commerce_webhook_inbox ORDER BY event_id").all();
+  assert.equal(rows.length,10);
+  assert.ok(rows.every(r=>r.status==="NETWORK_RECONCILE_REQUIRED"));
+  assert.ok(!JSON.stringify(rows).includes("private@example.invalid"));
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM commerce_download_grants").get().n,0);
+  const bad={id:"FORGED",event_type:SUBSCRIPTION_EVENTS[0],resource:{id:"I-TEST123456"}};
+  await assert.rejects(receiveVerifiedWebhook(env,headers,bad,async(url,opts)=>url.endsWith("verify-webhook-signature")?Response.json({verification_status:"FAILURE"}):f.transport(url,opts)),/signature/);
+  await assert.rejects(receiveVerifiedWebhook(env,headers,{...bad,id:"INVALID",resource:{}},f.transport),/resource ID/);
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM commerce_webhook_inbox").get().n,10);
+ }finally{f.sqlite.close();}
+});
