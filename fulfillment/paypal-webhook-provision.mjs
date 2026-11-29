@@ -27,7 +27,7 @@ export async function provisionWebhook(env,transport=fetch){
  return {verified:true,webhookId:result.id,registeredEvents:EVENTS.length,paymentsEnabled:false};
 }
 
-const SUBSCRIPTION_EVENTS=Object.freeze([
+export const SUBSCRIPTION_EVENTS=Object.freeze([
  "BILLING.SUBSCRIPTION.CREATED","BILLING.SUBSCRIPTION.ACTIVATED",
  "BILLING.SUBSCRIPTION.UPDATED","BILLING.SUBSCRIPTION.EXPIRED",
  "BILLING.SUBSCRIPTION.CANCELLED","BILLING.SUBSCRIPTION.SUSPENDED",
