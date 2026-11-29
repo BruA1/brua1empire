@@ -3,7 +3,7 @@ import {provisionNetworkPlans,auditActiveNetworkPlans} from "../../fulfillment/n
 import {auditPrivateAudio} from "../../fulfillment/audit-private-audio.mjs";
 import {verifyLiveMerchant} from "../../fulfillment/paypal-merchant-probe.mjs";
 import {seedPrivateAssets} from "../../fulfillment/seed-private-assets.mjs";
-import {provisionWebhook,auditExistingWebhook} from "../../fulfillment/paypal-webhook-provision.mjs";
+import {provisionWebhook,auditExistingWebhook,extendExistingWebhookForNetwork} from "../../fulfillment/paypal-webhook-provision.mjs";
 import {checkoutRoute} from "./checkout-routes.mjs";
 import {probeStorage} from "../../fulfillment/storage-probe.mjs";
 /**
@@ -161,6 +161,14 @@ export default {
       if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
       try{return respond(200,await verifyLiveMerchant(env,"merchant-check-"+bearer.slice(0,13)));}
       catch{return respond(502,{verified:false,code:"MERCHANT_VERIFICATION_FAILED"});}
+    }
+    if(url.pathname==="/internal/extend-network-webhook"){
+      if(request.method!=="POST")return respond(405,{verified:false});
+      const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
+      if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
+      if(env.LICENSE_ISSUANCE_ENABLED!=="false"||env.WEBHOOK_INBOX_ENABLED!=="true")return respond(503,{verified:false,code:"PRELAUNCH_GATE_NOT_LOCKED"});
+      try{return respond(200,await extendExistingWebhookForNetwork(env));}
+      catch{return respond(502,{verified:false,code:"NETWORK_WEBHOOK_UPDATE_FAILED"});}
     }
     if(url.pathname==="/internal/provision-paypal-webhook"){
       if(request.method!=="POST")return respond(405,{verified:false});
