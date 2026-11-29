@@ -1,0 +1,31 @@
+name: Activate existing owner dashboard
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/activate-owner-admin.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: brua1-owner-admin-stage
+  cancel-in-progress: false
+jobs:
+  activate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: website-production
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test owner dashboard
+        run: node --test tests/owner-admin.test.mjs
+      - name: Verify and activate isolated existing owner Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_API_TOKEN }}
+        run: python3 scripts/activate-owner-admin.py
