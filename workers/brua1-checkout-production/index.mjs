@@ -125,6 +125,19 @@ export default {
       return respond(report.httpStatus,{verified:report.verified,code:report.code,
         check:"paypal-live-oauth",paymentsEnabled:false});
     }
+    if(url.pathname==="/internal/verify-track-delivery"){
+      if(request.method!=="POST")return respond(405,{verified:false});
+      const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
+      if(!verifyNonce(env.PAYPAL_VERIFY_NONCE,bearer))return respond(401,{verified:false,code:"NOT_AUTHORIZED"});
+      const id=url.searchParams.get("id");
+      if(!/^BRUA1-INS-\d{4}$/.test(id||"")||url.searchParams.getAll("id").length!==1)return respond(400,{verified:false,code:"INVALID_TRACK"});
+      try{await verifyPilotPrivateStorage(env,{id});}
+      catch{return respond(502,{verified:false,code:"TRACK_STORAGE_QA_FAILED"});}
+      try{
+        const result=await probePilotDelivery(env,{id});
+        return respond(200,{...result,productId:id,storageQaRecorded:true});
+      }catch{return respond(502,{verified:false,code:"TRACK_STREAM_QA_FAILED"});}
+    }
     if(url.pathname==="/internal/probe-pilot-delivery"){
       if(request.method!=="POST")return respond(405,{verified:false});
       const bearer=(request.headers.get("Authorization")||"").replace(/^Bearer /,"");
