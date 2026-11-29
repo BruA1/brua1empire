@@ -5,6 +5,9 @@ on:
       - 'workers/brua1-owner-admin/**'
       - 'tests/owner-admin.test.mjs'
       - 'scripts/activate-owner-admin.py'
+      - 'scripts/os-boss-review.py'
+      - '.github/workflows/os-boss-review.yml'
+      - '.github/workflows/activate-owner-admin.yml'
       - 'workers/brua1-music-network/schema.sql'
       - '.github/workflows/owner-admin-review.yml'
   push:
@@ -25,4 +28,6 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/owner-admin.test.mjs
-      - run: python3 -m py_compile scripts/activate-owner-admin.py
+      - run: python3 -m py_compile scripts/activate-owner-admin.py scripts/os-boss-review.py
+      - name: Test Boss approval policy without credentials or network
+        run: python3 scripts/os-boss-review.py --self-test
