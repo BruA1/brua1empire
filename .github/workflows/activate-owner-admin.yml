@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/activate-owner-admin.yml'
+      - 'scripts/activate-owner-admin.py'
   workflow_dispatch:
 permissions:
   contents: read
