@@ -1,7 +1,7 @@
 // Authenticated buyer-session delivery. Server-only; never trusts an order ID alone.
 import {sha256,productionCheckoutReady} from "./production-checkout-service.mjs";
 import {authorizePaidDownload,productionConfigFromEnv,productionDeliveryEnabled} from "./secure-issuance.mjs";
-import {streamLicensedAudio} from "./private-delivery.mjs";
+import {streamLicensedAudio,DownloadGrantUnavailable} from "./private-delivery.mjs";
 import {EXPECTED_FORMATS} from "./paypal-payment-gates.mjs";
 const hash=/^[a-f0-9]{64}$/;
 const uuid=/^[a-f0-9-]{36}$/;
@@ -22,8 +22,10 @@ export async function buyerGrants(env,input,transport=fetch){
  const grants=[];
  for(const format of formats){
   const grantToken=await sha256("brua1-buyer-grant-v1:"+input.sessionToken+":"+row.license_id+":"+format);
-  const grant=await authorizePaidDownload({env:delivery,config:settings,orderId:row.paypal_order_id,format,transport,grantToken,internalOnly:false});
-  grants.push({format,token:grant.token,expiresAtEpoch:grant.expires_at_epoch,maxDownloads:grant.max_downloads});
+  try{
+   const grant=await authorizePaidDownload({env:delivery,config:settings,orderId:row.paypal_order_id,format,transport,grantToken,internalOnly:false});
+   grants.push({format,token:grant.token,expiresAtEpoch:grant.expires_at_epoch,maxDownloads:grant.max_downloads});
+  }catch(e){if(!(e instanceof DownloadGrantUnavailable))throw e;grants.push({format,unavailable:true,reason:"EXPIRED_OR_EXHAUSTED"});}
  }
  return {licenseId:row.license_id,licenseDocument:row.document_text,grants};
 }
