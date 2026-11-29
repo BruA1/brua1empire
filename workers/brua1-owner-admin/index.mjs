@@ -5,7 +5,9 @@ const headers={"Cache-Control":"private, no-store, max-age=0","X-Content-Type-Op
 const json=(data,status=200)=>Response.json(data,{status,headers});
 export async function route(request,env,opts={}){
  const url=new URL(request.url);
- if(url.origin!=="https://admin.brua1.com")return json({error:"Not found"},404);
+ // A single explicitly configured origin; never trust arbitrary host headers or wildcard workers.dev.
+ const origin=env.OWNER_ADMIN_ORIGIN??"https://admin.brua1.com";
+ if(typeof origin!=="string"||!/^https:\/\/(?:admin\.brua1\.com|brua1-owner-admin\.[a-z0-9-]+\.workers\.dev)$/.test(origin)||url.origin!==origin)return json({error:"Not found"},404);
  if(!await authorized(request,env,opts))return json({error:"Owner sign-in required"},403);
  if(request.method!=="GET")return json({error:"Read-only dashboard"},405);
  if(url.pathname==="/"){const nonce=crypto.randomUUID();return new Response(dashboard(nonce),{headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});}

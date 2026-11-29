@@ -23,3 +23,15 @@ test('owner sees all accounts, private opt-outs and real entitlement counts but 
 test('search, status filter, pagination and injection remain parameterized',async t=>{const {env}=populate(t);for(const [query,total] of [['q=alpha',1],['status=SUSPENDED',1],['q=not-found',0],['q=%27%20OR%201%3D1--',0]]){const d=await (await route(req('/api/members?'+query),env,opts)).json();assert.equal(d.filteredTotal,total)}assert.equal((await route(req('/api/members?page=0'),env,opts)).status,400);assert.equal((await (await route(req('/api/members?page=2'),env,opts)).json()).members.length,0)});
 test('owner HTML is private, no third-party assets or unsafe HTML rendering',async()=>{const r=await route(req(),envBase,opts);assert.equal(r.status,200);assert.match(r.headers.get('content-security-policy'),/default-src 'none'/);assert.match(r.headers.get('x-robots-tag'),/noindex/);const html=await r.text();assert.match(html,/Complete member registry/);assert.match(html,/textContent/);assert.ok(!html.includes('innerHTML'));const js=html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];assert.doesNotThrow(()=>new Function(js))});
 test('cross-site request cannot fetch registry and missing database returns generic error',async()=>{assert.equal((await route(req('/api/members',valid,'GET','https://admin.brua1.com',{'Sec-Fetch-Site':'cross-site'}),envBase,opts)).status,403);assert.equal((await route(req('/api/members'),envBase,opts)).status,503)});
+
+test('explicit alternate production origin still requires valid owner JWT and rejects every other origin',async()=>{
+ const host='https://brua1-owner-admin.fixture.workers.dev';
+ const env={...envBase,OWNER_ADMIN_ORIGIN:host};
+ assert.equal((await route(req('/',valid,'GET',host),env,opts)).status,200);
+ assert.equal((await route(req('/','', 'GET',host),env,opts)).status,403);
+ assert.equal((await route(req('/',await token({email:'other@example.invalid'}),'GET',host),env,opts)).status,403);
+ assert.equal((await route(req('/',valid,'GET','https://admin.brua1.com'),env,opts)).status,404);
+ assert.equal((await route(req('/',valid,'GET','https://other.workers.dev'),env,opts)).status,404);
+ assert.equal((await route(req('/',valid,'GET',host),envBase,opts)).status,404);
+ assert.equal((await route(req('/',valid,'GET','https://other.workers.dev'),{...envBase,OWNER_ADMIN_ORIGIN:'https://other.workers.dev'},opts)).status,404);
+});
