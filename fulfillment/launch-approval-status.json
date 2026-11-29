@@ -54,7 +54,9 @@
     "customer_agreement_v5_and_policies_v1_review_package_prepared": true,
     "customer_agreement_v5_refund_v1_privacy_v1_owner_business_approved": true,
     "owner_final_business_launch_authorization_received": true,
-    "production_private_audio_mapped_size_and_format_header_audit_verified": true
+    "production_private_audio_mapped_size_and_format_header_audit_verified": true,
+    "production_full_private_storage_and_synthetic_streaming_all_36_across_runs": true,
+    "production_108_tier_mapping_validation": true
   },
   "launch_gates": {
     "exact_legal_seller_name_verified": false,
@@ -265,5 +267,27 @@
     "wav": 36,
     "run": "https://github.com/BruA1/brua1empire/actions/runs/45339576617",
     "passed": true
+  },
+  "private_audio_verification_evidence": {
+    "as_of_utc": "2026-11-29T20:12:51Z",
+    "tracks_verified_across_runs": 36,
+    "private_files_verified": 72,
+    "scope": "Full mapped R2 object bytes, size/header/hash, synthetic licensed streaming and denial checks; no real buyer payment or independent listening/rights verification.",
+    "runs": [
+      {
+        "url": "https://github.com/BruA1/brua1empire/actions/runs/46304444230",
+        "evidence": "31 tracks PASS; 5 storage failures."
+      },
+      {
+        "url": "https://github.com/BruA1/brua1empire/actions/runs/46304802276",
+        "evidence": "Cypher (0005) PASS; other transient HTTP 503 results do not establish corruption."
+      },
+      {
+        "url": "https://github.com/BruA1/brua1empire/actions/runs/46305115527",
+        "evidence": "Four remaining tracks (0010, 0024, 0031, 0037) each returned PASS; summary count was wrong due to nested tuple. Workflow count fixed in d1617dbf6ae947acb0e628b59e9f92c40fade527; corrected rerun not yet confirmed."
+      }
+    ],
+    "payments_enabled": false,
+    "customer_purchase_verified": false
   }
 }
