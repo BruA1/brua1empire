@@ -11,6 +11,11 @@ on:
         type: choice
         options: [website_admin, boss]
         default: website_admin
+      target:
+        description: 'Approved Executive Command Center source target'
+        type: choice
+        options: [default, dashboard, router, commands, registry, auth, command_schema, tests]
+        default: default
       task:
         description: 'Dashboard-only task; no credentials or member data'
         required: true
@@ -38,9 +43,18 @@ jobs:
         env:
           OS_AGENT_TASK: "Review dashboard-only command integration"
         run: |
-          python3 scripts/os-agent-proposal.py --role website_admin --mode dry-run
-          python3 scripts/os-agent-proposal.py --role boss --mode dry-run
-          test ! -s os-agent-output/proposal.diff
+          for role in website_admin boss; do
+            for target in dashboard router commands registry auth command_schema tests; do
+              python3 scripts/os-agent-proposal.py --role "$role" --target "$target" --mode dry-run
+              test ! -s os-agent-output/proposal.diff
+            done
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=json.loads(Path("os-agent-output/proposal.json").read_text())
+          assert p["approval_status"]=="unreviewed" and not p["model_called"]
+          PY
   propose:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: test
@@ -55,16 +69,18 @@ jobs:
         env:
           OS_AGENT_TASK: ${{ inputs.task }}
           OS_AGENT_ROLE: ${{ inputs.role }}
-        run: python3 scripts/os-agent-proposal.py --role "$OS_AGENT_ROLE" --mode dry-run
+          OS_AGENT_TARGET: ${{ inputs.target }}
+        run: python3 scripts/os-agent-proposal.py --role "$OS_AGENT_ROLE" --target "$OS_AGENT_TARGET" --mode dry-run
       - name: Run individually requested model proposal (no source execution)
         if: inputs.mode == 'model-proposal'
         env:
           OS_AGENT_TASK: ${{ inputs.task }}
           OS_AGENT_ROLE: ${{ inputs.role }}
+          OS_AGENT_TARGET: ${{ inputs.target }}
           OS_AGENT_MODE: ${{ inputs.mode }}
           OS_AGENT_PAID_ENABLED: ${{ vars.OS_AGENT_PAID_ENABLED }}
           OS_AGENT_OPENAI_API_KEY: ${{ secrets.OS_AGENT_OPENAI_API_KEY }}
-        run: python3 scripts/os-agent-proposal.py --role "$OS_AGENT_ROLE" --mode "$OS_AGENT_MODE"
+        run: python3 scripts/os-agent-proposal.py --role "$OS_AGENT_ROLE" --target "$OS_AGENT_TARGET" --mode "$OS_AGENT_MODE"
       - uses: actions/upload-artifact@v4
         with:
           name: os-code-proposal
