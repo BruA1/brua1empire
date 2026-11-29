@@ -1,6 +1,7 @@
 // Verify the actual mapped private files in production without transmitting audio.
 // This checks object identity, byte size and format signatures, not listening QA or rights.
 import manifest from "./private-master-key-digests.json" with {type:"json"};
+import {HELD_PRODUCTS} from "./paypal-payment-gates.mjs";
 import {sha256} from "./production-checkout-service.mjs";
 export function validAudioHeader(format,b){
  if(!(b instanceof Uint8Array)||b.length<12)return false;
@@ -31,12 +32,13 @@ export async function auditPrivateAudio(env){
  * No listening, ownership, customer delivery, legal or sale approval implied.
  * The existing admin nonce-protected caller may persist storage-only evidence.
  */
-export async function verifyPilotPrivateStorage(env,{expected=manifest.assets}={}){
+export async function verifyPilotPrivateStorage(env,{expected=manifest.assets,id="BRUA1-INS-0001"}={}){
  if(["LIVE_CHECKOUT_ENABLED","CHECKOUT_ROUTES_ENABLED","REAL_AUDIO_DELIVERY_ENABLED","LICENSE_ISSUANCE_ENABLED"].some(k=>env[k]!=="false"))throw Error("Release lock required");
- const id="BRUA1-INS-0001",db=env.ORDERS_DB,bucket=env.INSTRUMENTAL_MASTERS;
+ if(!/^BRUA1-INS-\d{4}$/.test(id)||HELD_PRODUCTS.includes(id)||expected.filter(a=>a.product_id===id).length!==2)throw Error("Track not in eligible manifest");
+ const db=env.ORDERS_DB,bucket=env.INSTRUMENTAL_MASTERS;
  if(!db||!bucket)throw Error("Missing storage bindings");
  const p=await db.prepare("SELECT title,sale_enabled FROM commerce_products WHERE product_id=?").bind(id).first();
- if(p?.title!=="108 in the Shade"||p.sale_enabled!==0)throw Error("Unexpected pilot");
+ if(!p?.title||p.sale_enabled!==0||(id==="BRUA1-INS-0001"&&p.title!=="108 in the Shade"))throw Error("Unexpected pilot");
  const rows=(await db.prepare("SELECT format,r2_object_key,size_bytes,content_sha256 FROM commerce_audio_assets WHERE product_id=? ORDER BY format").bind(id).all()).results;
  if(rows.length!==2||rows[0].format!=="mp3"||rows[1].format!=="wav")throw Error("Incomplete pilot mapping");
  const verified=[];
