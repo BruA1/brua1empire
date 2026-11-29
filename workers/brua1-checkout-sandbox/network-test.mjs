@@ -6,7 +6,7 @@ import {decideEntitlement} from "../brua1-music-network/subscription-entitlement
 import {redeemInvite} from "../brua1-music-network/auth.mjs";
 import {networkRoute} from "../brua1-music-network/index.mjs";
 const name="BruA1 Music Network SANDBOX QA",version="SANDBOX-QA-ONLY";
-const specs=Object.freeze({monthly:{label:"Monthly",unit:"MONTH",price:"4.99",cents:499,requestId:"brua1-network-sandbox-plan-v1"},annual:{label:"Annual",unit:"YEAR",price:"49.99",cents:4999,requestId:"brua1-network-sandbox-annual-v1"}});
+const specs=Object.freeze({daily:{label:"Daily renewal QA (3 cycles)",unit:"DAY",price:"4.99",cents:499,cycles:3,requestId:"brua1-network-sandbox-daily-qa-v1"},monthly:{label:"Monthly",unit:"MONTH",price:"4.99",cents:499,requestId:"brua1-network-sandbox-plan-v1"},annual:{label:"Annual",unit:"YEAR",price:"49.99",cents:4999,requestId:"brua1-network-sandbox-annual-v1"}});
 const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
 const secret=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 const hash=async x=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x))));
@@ -81,10 +81,10 @@ export async function ensurePlan(paypal,cycle="monthly"){
  const product=await findProduct(paypal),list=await paypal("/v1/billing/plans?product_id="+product+"&page_size=20&page=1&total_required=true");
  if(!Array.isArray(list.plans)||list.total_pages>1||list.links?.some(l=>l.rel==="next"))throw Error("Invalid plan list");
  const found=list.plans.filter(p=>p.name===planName);if(found.length>1)throw Error("Duplicate sandbox plans");
- const result=found[0]||await paypal("/v1/billing/plans","POST",{product_id:product,name:planName,status:"ACTIVE",description:"SANDBOX only, "+cycle+" test",billing_cycles:[{frequency:{interval_unit:spec.unit,interval_count:1},tenure_type:"REGULAR",sequence:1,total_cycles:0,pricing_scheme:{fixed_price:{currency_code:"USD",value:spec.price}}}],payment_preferences:{auto_bill_outstanding:false,setup_fee:{currency_code:"USD",value:"0.00"},setup_fee_failure_action:"CANCEL",payment_failure_threshold:1},quantity_supported:false},spec.requestId);
+ const result=found[0]||await paypal("/v1/billing/plans","POST",{product_id:product,name:planName,status:"ACTIVE",description:"SANDBOX only, "+cycle+" test",billing_cycles:[{frequency:{interval_unit:spec.unit,interval_count:1},tenure_type:"REGULAR",sequence:1,total_cycles:spec.cycles??0,pricing_scheme:{fixed_price:{currency_code:"USD",value:spec.price}}}],payment_preferences:{auto_bill_outstanding:false,setup_fee:{currency_code:"USD",value:"0.00"},setup_fee_failure_action:"CANCEL",payment_failure_threshold:1},quantity_supported:false},spec.requestId);
  if(!/^P-[A-Z0-9]{24}$/.test(result.id))throw Error("Invalid plan");
  const p=await paypal("/v1/billing/plans/"+result.id),c=p.billing_cycles?.[0];
- if(p.id!==result.id||p.product_id!==product||p.name!==planName||p.status!=="ACTIVE"||p.billing_cycles?.length!==1||c?.tenure_type!=="REGULAR"||c.total_cycles!==0||c.frequency?.interval_unit!==spec.unit||c.frequency?.interval_count!==1||c.pricing_scheme?.fixed_price?.currency_code!=="USD"||Number(c.pricing_scheme?.fixed_price?.value)!==Number(spec.price))throw Error("Wrong sandbox plan");
+ if(p.id!==result.id||p.product_id!==product||p.name!==planName||p.status!=="ACTIVE"||p.billing_cycles?.length!==1||c?.tenure_type!=="REGULAR"||c.total_cycles!==(spec.cycles??0)||c.frequency?.interval_unit!==spec.unit||c.frequency?.interval_count!==1||c.pricing_scheme?.fixed_price?.currency_code!=="USD"||Number(c.pricing_scheme?.fixed_price?.value)!==Number(spec.price))throw Error("Wrong sandbox plan");
  return p.id;
 }
 function sandboxBroker(paypal,origin,cycle="monthly"){
@@ -128,7 +128,7 @@ function sandboxBroker(paypal,origin,cycle="monthly"){
 export async function handleNetworkSandbox({env,path,data,origin,paypal}){
  if(env.PAYPAL_ENVIRONMENT!=="sandbox"||!env.ORDERS_DB)return json({error:"Sandbox only"},503);
  const cycle=data.cycle??"monthly";
- if(!Object.hasOwn(specs,cycle))return json({error:"Invalid test cycle"},400);
+ if(!["monthly","annual"].includes(cycle))return json({error:"Invalid test cycle"},400);
  const db=env.ORDERS_DB,now=Math.floor(Date.now()/1000),broker=sandboxBroker(paypal,origin,cycle);
  if(path==="/api/network-test/start"){
   if(data.sandboxAcknowledged!==true)return json({error:"Confirm sandbox test"},400);
@@ -213,3 +213,77 @@ export async function handleNetworkSandbox({env,path,data,origin,paypal}){
 }
 export function networkTestHtml(){return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BruA1 Music Network — PayPal Sandbox Test</title><style>body{background:#11151e;color:#f5f5f5;font:16px/1.6 system-ui;max-width:650px;margin:30px auto;padding:20px}input,button{font:inherit;padding:10px;margin:8px 0}button{background:#e5b66b;color:#17140e;border:0;border-radius:6px}label{display:block}pre{white-space:pre-wrap}</style><script defer src="/network-test.js"></script><h1>Music Network subscription test</h1><p><strong>SANDBOX ONLY. No real money or live membership.</strong> Use a PayPal sandbox personal buyer account, not your real PayPal account.</p><label>Private sandbox test key <input id="key" type="password" autocomplete="off"></label><label><input id="accept" type="checkbox"> I understand this is a <span id="plan-label">$4.99 monthly</span> sandbox subscription.</label><button id="start">Create test subscription</button><button id="verify">Check automatic webhook activation</button><button id="chat">Test community access</button><button id="cancel">Cancel sandbox subscription</button><button id="refund">Refund canceled sandbox payment</button><pre id="result" role="status">Ready.</pre></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}})}
 export function networkTestJs(){return new Response(`"use strict";const el=id=>document.getElementById(id),result=el("result");const cycle=new URLSearchParams(location.search).get("cycle")==="annual"?"annual":"monthly",sessionKey=cycle==="annual"?"brua1-sandbox-network-annual":"brua1-sandbox-network";el("plan-label").textContent=cycle==="annual"?"$49.99 annual":"$4.99 monthly";let session=sessionStorage.getItem(sessionKey)||"";if(session)result.textContent="Existing "+cycle+" test session. Check automatic webhook activation.";async function send(action,extra={}){if(!el("key").value)throw Error("Enter the private sandbox test key.");const r=await fetch("/api/network-test/"+action,{method:"POST",headers:{Authorization:"Bearer "+el("key").value,"Content-Type":"application/json"},body:JSON.stringify({sessionToken:session,cycle,...extra})});const x=await r.json();if(!r.ok)throw Error(x.error||"Test failed");return x}function act(id,fn){el(id).addEventListener("click",async()=>{el(id).disabled=true;try{await fn()}catch(e){result.textContent=e.message}finally{el(id).disabled=false}})}act("start",async()=>{if(session)throw Error("Existing test session; verify or cancel it first.");if(!el("accept").checked)throw Error("Confirm test notice.");const x=await send("start",{sandboxAcknowledged:true});session=x.sessionToken;sessionStorage.setItem(sessionKey,session);const u=new URL(x.approvalUrl);if(u.protocol!=="https:"||u.hostname!=="www.sandbox.paypal.com")throw Error("Invalid sandbox URL");location.assign(u.href)});act("verify",async()=>{const x=await send("refresh");result.textContent=JSON.stringify(x,null,2)});act("chat",async()=>{const x=await send("chat");result.textContent=x.communityUnlocked?"PASS: Verified sandbox member can post in chat." :x.authorizationStatus===401&&x.reason==="ACTIVE_MEMBERSHIP_REQUIRED"?"PASS: Community access denied — active membership required.":"INCONCLUSIVE: Unexpected community response."});act("refund",async()=>{if(!confirm("Issue a full refund of this canceled SANDBOX payment? No real money."))return;const x=await send("refund",{confirm:true});result.textContent=JSON.stringify(x,null,2)});act("cancel",async()=>{if(!confirm("Cancel future sandbox renewals?"))return;const x=await send("cancel",{confirm:true});result.textContent=JSON.stringify(x,null,2)});`,{headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})}
+
+const dailyOrigin=WEBHOOK_ORIGIN, dailyPath="/renewal-test";
+const dailyRow=db=>first(db,"SELECT * FROM network_daily_renewal_qa WHERE singleton=1");
+function dailyApproval(value){
+ const u=new URL(value);
+ if(u.origin!=="https://www.sandbox.paypal.com"||u.pathname!=="/webapps/billing/subscriptions"||u.username||u.password)throw Error("Wrong approval URL");
+ return u.href;
+}
+const exactDailyAmount=v=>v?.currency_code==="USD"&&v.value==="4.99";
+// The separate finite QA plan uses the existing $4.99 entitlement evaluator,
+// but never creates a network member or changes the production plan schema.
+export async function handleDailyRenewalSandbox({env,path,data,origin,paypal}){
+ sandboxOnly(env);
+ if(origin!==dailyOrigin)return json({error:"Sandbox origin required"},403);
+ const db=env.ORDERS_DB,now=Math.floor(Date.now()/1000);
+ let row=await dailyRow(db);
+ if(path==="/api/renewal-test/start"){
+  if(data.sandboxAcknowledged!==true)return json({error:"Confirm the finite daily sandbox test"},400);
+  if(!row){
+   await ensureSandboxNetworkWebhook(env,paypal);
+   const plan=await ensurePlan(paypal,"daily");
+   await stmt(db,"INSERT INTO network_daily_renewal_qa(singleton,request_id,provider_plan_id,created_at) VALUES(1,?,?,?) ON CONFLICT(singleton) DO NOTHING",crypto.randomUUID(),plan,now).run();
+   row=await dailyRow(db);
+  }
+  if(!row.provider_subscription_id){
+   if(now-row.created_at>3600)return json({error:"Existing QA creation unresolved; operator review required"},409);
+   const r=await paypal("/v1/billing/subscriptions","POST",{plan_id:row.provider_plan_id,custom_id:row.request_id,quantity:"1",application_context:{brand_name:"BruA1 SANDBOX renewal QA",shipping_preference:"NO_SHIPPING",user_action:"SUBSCRIBE_NOW",payment_method:{payee_preferred:"IMMEDIATE_PAYMENT_REQUIRED"},return_url:origin+dailyPath,cancel_url:origin+dailyPath}},row.request_id);
+   if(!subRef.test(r.id||"")||r.plan_id!==row.provider_plan_id||r.custom_id!==row.request_id||r.status!=="APPROVAL_PENDING")throw Error("Unexpected QA subscription");
+   const approval=dailyApproval(r.links?.find(l=>l.rel==="approve")?.href||"");
+   await stmt(db,"UPDATE network_daily_renewal_qa SET provider_subscription_id=?,approval_url=? WHERE singleton=1 AND provider_subscription_id IS NULL AND request_id=?",r.id,approval,row.request_id).run();
+   row=await dailyRow(db);
+   if(row.provider_subscription_id!==r.id)throw Error("QA binding conflict");
+  }
+ }
+ if(!row?.provider_subscription_id)return json({error:"Create the daily sandbox test first"},409);
+ const sub=await paypal("/v1/billing/subscriptions/"+row.provider_subscription_id);
+ if(sub.id!==row.provider_subscription_id||sub.plan_id!==row.provider_plan_id||sub.custom_id!==row.request_id||sub.plan_overridden===true||String(sub.quantity??"1")!=="1")throw Error("Daily subscription binding mismatch");
+ if(path==="/api/renewal-test/start"){
+  if(sub.status!=="APPROVAL_PENDING")return json({error:"Test already created. Check renewal instead."},409);
+  return json({sandbox:true,approvalUrl:dailyApproval(row.approval_url)});
+ }
+ if(path==="/api/renewal-test/cancel"){
+  if(data.confirm!==true)return json({error:"Confirm cancellation"},400);
+  if(!["CANCELLED","EXPIRED"].includes(sub.status))await paypal("/v1/billing/subscriptions/"+sub.id+"/cancel","POST",{reason:"Finished finite sandbox renewal QA"});
+  const checked=await paypal("/v1/billing/subscriptions/"+sub.id);
+  if(checked.id!==sub.id||checked.plan_id!==row.provider_plan_id||checked.custom_id!==row.request_id)throw Error("Cancellation binding mismatch");
+  return json({sandbox:true,cancellationConfirmed:["CANCELLED","EXPIRED"].includes(checked.status)});
+ }
+ if(path!=="/api/renewal-test/check")return json({error:"Unknown daily test operation"},404);
+ // Read all three possible transactions within the finite test window.
+ if(now-row.created_at>7*86400)return json({sandbox:true,providerStatus:sub.status,renewalVerified:!!row.renewal_transaction_id,firstAccessUntil:row.first_access_until,renewalAccessUntil:row.renewal_access_until,testWindowClosed:true});
+ const txs=await paypal("/v1/billing/subscriptions/"+sub.id+"/transactions?start_time="+encodeURIComponent(new Date((row.created_at-3600)*1000).toISOString())+"&end_time="+encodeURIComponent(new Date(now*1000).toISOString()));
+ if(!Array.isArray(txs.transactions)||txs.total_pages>1||txs.links?.some(l=>l.rel==="next"))throw Error("Incomplete daily QA transaction list");
+ const paid=txs.transactions.filter(t=>t.status==="COMPLETED"&&eventRef.test(t.id||"")&&exactDailyAmount(t.amount_with_breakdown?.gross_amount)&&Number.isFinite(Date.parse(t.time))).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+ const signed=[];
+ for(const t of paid){
+  const ev=await first(db,"SELECT event_id,subscription_hint FROM network_verified_inbox WHERE event_type='PAYMENT.SALE.COMPLETED' AND resource_id=? LIMIT 1",t.id);
+  if(ev&&(!ev.subscription_hint||ev.subscription_hint===sub.id))signed.push(t);
+ }
+ const binding={cycle:"monthly",memberId:"sandbox-daily-qa",subscriptionId:sub.id,planId:row.provider_plan_id,customId:row.request_id};
+ const prior=row.first_transaction_id?{transactionId:row.first_transaction_id,accessUntil:row.first_access_until}:undefined;
+ const d=decideEntitlement({binding,subscription:sub,transactions:txs.transactions,prior,now});
+ const last=Date.parse(sub.billing_info?.last_payment?.time)/1000,period=d.accessUntil-last;
+ const valid=d.status==="ACTIVE"&&period>0&&period<=2*86400&&signed.some(t=>t.id===d.transactionId);
+ if(valid&&!row.first_transaction_id&&paid.length===1){
+  await stmt(db,"UPDATE network_daily_renewal_qa SET first_transaction_id=?,first_access_until=? WHERE singleton=1 AND first_transaction_id IS NULL",d.transactionId,d.accessUntil).run();
+ }else if(valid&&row.first_transaction_id&&paid.length===2&&signed.some(t=>t.id===row.first_transaction_id)&&d.transactionId!==row.first_transaction_id&&d.accessUntil>row.first_access_until&&paid[0].id===row.first_transaction_id&&paid[1].id===d.transactionId&&Date.parse(paid[1].time)-Date.parse(paid[0].time)>=20*3600000){
+  await stmt(db,"UPDATE network_daily_renewal_qa SET renewal_transaction_id=?,renewal_access_until=? WHERE singleton=1 AND renewal_transaction_id IS NULL",d.transactionId,d.accessUntil).run();
+ }
+ row=await dailyRow(db);
+ return json({sandbox:true,providerStatus:sub.status,completedPayments:paid.length,signedPaymentEvents:signed.length,firstPaymentVerified:!!row.first_transaction_id,firstAccessUntil:row.first_access_until,renewalVerified:!!row.renewal_transaction_id,renewalAccessUntil:row.renewal_access_until,diagnostic:d.reason,nextBillingTime:sub.billing_info?.next_billing_time||null});
+}
+export function dailyTestHtml(){return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BruA1 recurring payment QA</title><style>body{background:#11151e;color:#f5f5f5;font:16px/1.6 system-ui;max-width:650px;margin:30px auto;padding:20px}input,button{font:inherit;padding:10px;margin:8px 0}button{background:#e5b66b;color:#17140e;border:0;border-radius:6px}label{display:block}pre{white-space:pre-wrap}</style><script defer src="/renewal-test.js"></script><h1>Daily recurring payment QA</h1><p><strong>SANDBOX ONLY — no real money.</strong> Separate $4.99 daily plan, maximum three test payments. No production membership or existing plan changes. Use the sandbox buyer account.</p><p>Check the first payment immediately after approval. Check again after the next scheduled daily payment. The server saves evidence; closing the tab does not lose it.</p><label>Private sandbox test key <input id="key" type="password" autocomplete="off"></label><label><input id="accept" type="checkbox"> I authorize this finite daily sandbox test.</label><button id="start">Create daily test subscription</button><button id="check">Check first payment / renewal</button><button id="cancel">Cancel daily test</button><pre id="result" role="status">Ready.</pre></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
+export function dailyTestJs(){return new Response(`"use strict";const el=id=>document.getElementById(id);async function send(action,data={}){if(!el("key").value)throw Error("Enter private test key.");const r=await fetch("/api/renewal-test/"+action,{method:"POST",headers:{Authorization:"Bearer "+el("key").value,"Content-Type":"application/json"},body:JSON.stringify(data)});const x=await r.json();if(!r.ok)throw Error(x.error||"Test unavailable");return x}function act(id,fn){el(id).addEventListener("click",async()=>{el(id).disabled=true;try{await fn()}catch(e){el("result").textContent=e.message}finally{el(id).disabled=false}})}act("start",async()=>{if(!el("accept").checked)throw Error("Confirm sandbox test.");const x=await send("start",{sandboxAcknowledged:true});const u=new URL(x.approvalUrl);if(u.origin!=="https://www.sandbox.paypal.com")throw Error("Wrong sandbox URL");location.assign(u.href)});act("check",async()=>{el("result").textContent=JSON.stringify(await send("check"),null,2)});act("cancel",async()=>{if(confirm("Stop remaining daily sandbox payments?"))el("result").textContent=JSON.stringify(await send("cancel",{confirm:true}),null,2)});`,{headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
