@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: brua1-owner-admin-stage
   cancel-in-progress: false
@@ -21,6 +22,14 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact Boss-approved backend before exposing deployment secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OS_BOSS_REVIEWER_LOGIN: ${{ vars.OS_BOSS_REVIEWER_LOGIN }}
+        run: python3 scripts/os-boss-review.py --deploy
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
