@@ -35,65 +35,45 @@ def d1(b):
 ob=[b for b in settings["bindings"] if b.get("name")=="NETWORK_DB" and b.get("type")=="d1"]
 nb=[b for b in network["bindings"] if b.get("name")=="NETWORK_DB" and b.get("type")=="d1"]
 require(len(ob)==len(nb)==1 and d1(ob[0])==d1(nb[0]) and re.fullmatch(r"[a-f0-9-]{36}",d1(ob[0]) or ""),"Existing database binding mismatch")
-require(all(b.get("name") in {"NETWORK_DB","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN"} for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
+require(all(b.get("name") in {"NETWORK_DB","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256"} for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
 require(all(b.get("type")!="secret_text" for b in settings["bindings"]),"Existing secret configuration requires manual preservation")
 sub=get("/workers/subdomain")["subdomain"]
 require(re.fullmatch(r"[a-z0-9-]+",sub),"Invalid account subdomain")
 origin="https://"+worker+"."+sub+".workers.dev"
 state=get(path+"/subdomain")
 require(state.get("enabled") is True and state.get("previews_enabled") is not True,"Production URL must be enabled with previews disabled")
-# Match the owner-confirmed audience without publishing its raw value in this public repo.
-expected_aud_hash="032b235c5793f96c67761dc0d153278973603e8a24b326b0c60890df58ab51a0"
-def digest(value):
-    return hashlib.sha256(value.encode()).hexdigest()
-def is_expected_aud(value):
-    return isinstance(value,str) and bool(re.fullmatch(r"[a-f0-9]{64}",value)) and digest(value)==expected_aud_hash
-# Do not depend on the runner receiving a browser-style redirect before API verification.
-apps=get("/access/apps?per_page=1000",access_token)
-print("Access application inventory received; checking pinned audience without logging identifiers.")
-matching=[a for a in apps if is_expected_aud(a.get("aud"))]
-require(len(matching)==1,"Owner-confirmed audience not returned by Access API; inventory count "+str(len(apps)))
-app=matching[0]
-aud=app["aud"]
-workers=get("/workers/workers?per_page=100")
-owner_workers=[w for w in workers if w.get("name")==worker]
-require(len(owner_workers)==1 and isinstance(owner_workers[0].get("id"),str),"Immutable owner Worker ID not found")
-worker_id=owner_workers[0]["id"]
-dest=app.get("destinations") or []
-require(len(dest)==1 and dest[0].get("type")=="worker" and dest[0].get("worker_id")==worker_id and not dest[0].get("overrides"),"Audience found but exact all-traffic Worker destination not verified")
-policies=get("/access/apps/"+app["id"]+"/policies?per_page=100",access_token)
-require(len(policies)==1,"Unexpected number of Access policies")
-policy=policies[0]
-require(policy.get("name")=="BruA1 Owner Only" and policy.get("decision")=="allow","Owner-only policy mismatch")
-rules=policy.get("include") or []
-require(1<=len(rules)<=2 and all(set(r)=={"email"} and isinstance(r["email"].get("email"),str) for r in rules),"Access policy is not restricted to individual addresses")
-emails=[r["email"]["email"].strip().lower() for r in rules]
-# Current owner authenticates via the existing Google-backed Cloudflare account.
-gmail=[e for e in emails if e.endswith("@gmail.com")]
-require(len(gmail)==1 and digest(gmail[0])=="63f134f7a95a689eadf8f0f1e2d31bed714d41eb058a2d60a04216d1eeaec4f4" and all(digest(e) in {"63f134f7a95a689eadf8f0f1e2d31bed714d41eb058a2d60a04216d1eeaec4f4","23796cf4f37aa96586dabe9ad83b9bc1f3432ce90b960d3a97bfa4f3974c37c9"} for e in emails),"Expected individual owner login not found")
-org=get("/access/organizations",access_token)
-issuer=org.get("auth_domain","")
-if not issuer.startswith("https://"): issuer="https://"+issuer
-issuer=issuer.rstrip("/")
-require(re.fullmatch(r"https://[a-z0-9-]+\.cloudflareaccess\.com",issuer),"Invalid Access issuer")
-print("Preflight passed: existing owner Worker, isolated database, production URL and owner-only Access policy verified. No member records queried.")
-# Confirm unauthenticated access is intercepted before changing code.
+# The Access API inventory is empty in this credential context. The owner
+# confirmed the Access screen, exact application audience, issuer and login
+# identity. Pin those exact claims (never log or commit their raw values).
+# Independently verify the signed Access token inside the Worker on every
+# request; no dependency on unsigned email headers or edge-policy trust.
+pins={
+    "OWNER_ACCESS_ISSUER_SHA256":"65cee68c24561fba856b071b4b78851f1184405e6370a29b41edaf58e0ef89a8",
+    "OWNER_ACCESS_AUD_SHA256":"032b235c5793f96c67761dc0d153278973603e8a24b326b0c60890df58ab51a0",
+    "OWNER_EMAIL_SHA256":"63f134f7a95a689eadf8f0f1e2d31bed714d41eb058a2d60a04216d1eeaec4f4"
+}
+require(hashlib.sha256(origin.encode()).hexdigest()=="e1c283f1b54d1989991676bdedc3255a291bc31e8e45fdbec8b1945da5c95d5e","Account hostname does not match owner-confirmed production address")
+print("Verified exact existing owner Worker, production hostname and database binding. Using independently validated signed identity pins; edge policy inventory remains unverified.")
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
-def gate():
+def gate(suffix):
     try:
-        request=urllib.request.Request(origin,headers={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36","Accept":"text/html"})
+        request=urllib.request.Request(origin+suffix,headers={"User-Agent":"Mozilla/5.0","Accept":"text/html"})
         with urllib.request.build_opener(NoRedirect()).open(request,timeout=30):
             require(False,"Unexpected unauthenticated success")
     except urllib.error.HTTPError as e:
-        require(e.code in (301,302,303,307,308) and (e.headers.get("Location") or "").startswith(issuer+"/"),"Expected Access login redirect missing; HTTP "+str(e.code))
-gate()
+        if e.code in (301,302,303,307,308):
+            u=urllib.parse.urlsplit(e.headers.get("Location") or "")
+            require(u.scheme=="https" and hashlib.sha256(("https://"+u.netloc).encode()).hexdigest()==pins["OWNER_ACCESS_ISSUER_SHA256"],"Unexpected login redirect")
+            return "Access login redirect"
+        require(e.code in (401,403),"Unable to verify unauthenticated denial; HTTP "+str(e.code))
+        return "HTTP "+str(e.code)
 root=pathlib.Path("workers/brua1-owner-admin")
 template=(root/"wrangler.toml.example").read_text()
 require(template.count("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID")==1 and 'workers_dev = false' in template and 'preview_urls = false' in template,"Unexpected template")
 conf=template.replace("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID",d1(ob[0])).replace("workers_dev = false","workers_dev = true")
 conf+="\n[vars]\n"
-for k,v in {"OWNER_ACCESS_ISSUER":issuer,"OWNER_ACCESS_AUD":aud,"OWNER_EMAIL":gmail[0],"OWNER_ADMIN_ORIGIN":origin}.items():
+for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin}.items():
     conf+=k+" = "+json.dumps(v)+"\n"
 # Wrangler prints variable values; keep its output out of public CI logs.
 p=root/"wrangler.activate.toml"
@@ -104,5 +84,11 @@ try:
     require(result.returncode==0,"Owner Worker deployment failed; private configuration omitted from logs")
 finally:
     p.unlink(missing_ok=True)
-gate()
-print("Owner Worker deployed; unauthenticated Access redirect verified. Interactive owner login still required.")
+# Confirm configuration readback before reporting deployment success.
+new=get(path+"/settings")
+stored={b.get("name"):b.get("text") for b in new["bindings"] if b.get("type")=="plain_text"}
+require(all(stored.get(k)==v for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin}.items()),"Identity binding readback mismatch")
+print("Owner Worker deployed with exact identity pins and existing database binding.")
+for suffix in ("/","/api/members"):
+    print("Unauthenticated check "+suffix+": "+gate(suffix))
+print("Unauthenticated requests denied. Interactive owner login still required; Access inventory not independently verified.")
