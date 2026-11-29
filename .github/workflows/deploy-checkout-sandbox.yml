@@ -114,5 +114,5 @@ jobs:
             if ! grep -q 'Not authorized' <<<"$RESULT"; then break; fi
             sleep 4
           done
-          RESULT="$RESULT" python3 -c 'import json,os;x=json.loads(os.environ["RESULT"]);assert x.get("sandbox") is True and x.get("verified") is True and x.get("events")==10 and x.get("livePayments") is False;print("VERIFIED: ten sandbox subscription webhook events registered; no live money.")'
+          RESULT="$RESULT" python3 -c 'import json,os;x=json.loads(os.environ["RESULT"]);assert x.get("sandbox") is True and x.get("verified") is True and x.get("events")==10 and x.get("livePayments") is False;print("VERIFIED: ten sandbox subscription webhook events registered; no live money."); renewal=x.get("renewal",{}); assert renewal.get("sandbox") is True; print("Existing finite sandbox renewal:",renewal.get("state","UNKNOWN"),"verified:",renewal.get("renewalVerified") is True)'
           curl --fail --silent --show-error https://brua1-checkout-sandbox.a1productions0527.workers.dev/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x["mode"]=="sandbox" and not x["livePayments"] and not x["realAudioDelivery"]'
