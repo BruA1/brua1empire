@@ -212,7 +212,7 @@ jobs:
           # Individually verify each additional eligible track with at most two parallel requests.
           # The nonce is temporary and private, and no audio or entitlement escapes the Worker.
           PROBE_TOKEN="$PROBE_TOKEN" python3 - <<'PY'
-          import concurrent.futures,json,os,re,urllib.request,urllib.parse,urllib.error,time
+          import concurrent.futures,json,os,re,subprocess,urllib.parse,time
           from pathlib import Path
           catalog=json.loads(Path("catalog/store-skus-staging.json").read_text())
           manifest=json.loads(Path("fulfillment/private-master-key-digests.json").read_text())
@@ -228,13 +228,16 @@ jobs:
           def check(track):
               if time.monotonic()>deadline: return track,"TIME_LIMIT"
               url="https://brua1-checkout-production.a1productions0527.workers.dev/internal/verify-track-delivery?"+urllib.parse.urlencode({"id":track})
-              request=urllib.request.Request(url,method="POST",headers={"Authorization":"Bearer "+os.environ["PROBE_TOKEN"],"Accept":"application/json"})
+              # Match the already successful pilot's curl transport; no redirects or credential output.
               try:
-                  with urllib.request.urlopen(request,timeout=75) as response: x=json.load(response)
-              except urllib.error.HTTPError as e:
-                  try: code=json.load(e).get("code")
-                  except Exception: code=None
-                  return track,code if code in {"TRACK_STORAGE_QA_FAILED","TRACK_STREAM_QA_FAILED","NOT_AUTHORIZED"} else "HTTP_"+str(e.code)
+                  proc=subprocess.run(["curl","--silent","--show-error","--max-time","75","--request","POST","--header","Authorization: Bearer "+os.environ["PROBE_TOKEN"],"--write-out","\\n%{http_code}",url],capture_output=True,text=True,timeout=80)
+                  if proc.returncode: return track,"TRANSPORT_FAILED"
+                  body,status=proc.stdout.rsplit("\n",1)
+                  try: x=json.loads(body)
+                  except ValueError: return track,"HTTP_"+status
+                  if status!="200":
+                      code=x.get("code")
+                      return track,code if code in {"TRACK_STORAGE_QA_FAILED","TRACK_STREAM_QA_FAILED","NOT_AUTHORIZED"} else "HTTP_"+status
               except Exception: return track,"REQUEST_FAILED"
               ok=x.get("verified") is True and x.get("productId")==track and x.get("files")==2 and x.get("storageQaRecorded") is True and x.get("productionOrdersWritten") is False and x.get("livePaymentTested") is False and x.get("publicDeliveryEnabled") is False
               return track,"PASS" if ok else "INVALID_EVIDENCE"
