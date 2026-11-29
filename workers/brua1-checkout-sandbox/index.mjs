@@ -1,4 +1,4 @@
-import {handleDailyRenewalSandbox,dailyTestHtml,dailyTestJs,handleNetworkSandbox,networkTestHtml,networkTestJs,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,ensureSandboxNetworkWebhook} from "./network-test.mjs";
+import {refreshExistingDailyRenewal,handleDailyRenewalSandbox,dailyTestHtml,dailyTestJs,handleNetworkSandbox,networkTestHtml,networkTestJs,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,ensureSandboxNetworkWebhook} from "./network-test.mjs";
 import {matrixHtml,matrixJs,handleMatrixApi} from "./sandbox-matrix.mjs";
 // BruA1 PayPal Checkout TEST-ONLY Worker. Never attach private-master R2 here.
 // Live payments and real audio downloads are deliberately not implemented.
@@ -257,7 +257,13 @@ async function downloadAudioDemo(env,raw){
 }
 
 export default {
-  async scheduled(_event,env){if(env.PAYPAL_ENVIRONMENT==="sandbox"&&env.ORDERS_DB)await processSandboxNetworkInbox(env,(p,m,b,k)=>paypal(env,p,m,b,k));},
+  async scheduled(_event,env){
+    if(env.PAYPAL_ENVIRONMENT!=="sandbox"||!env.ORDERS_DB)return;
+    const transport=(p,m,b,k)=>paypal(env,p,m,b,k);
+    await processSandboxNetworkInbox(env,transport);
+    // The finite QA evidence is separate from real memberships and orders.
+    try{await refreshExistingDailyRenewal(env,transport);}catch{console.warn("Sandbox renewal evidence not yet available");}
+  },
   async fetch(request, env) {
     const url = new URL(request.url), path = url.pathname;
     if (path === "/health" && request.method === "GET")
@@ -269,7 +275,13 @@ export default {
     if(path==="/internal/network-webhook-setup"){
       const nonce=env.NETWORK_SANDBOX_SETUP_NONCE||"",stamp=Number(nonce.slice(0,13));
       if(request.method!=="POST"||env.PAYPAL_ENVIRONMENT!=="sandbox"||url.origin!=="https://brua1-checkout-sandbox.a1productions0527.workers.dev"||!/^\d{13}\.[a-f0-9]{64}$/.test(nonce)||stamp>Date.now()||Date.now()-stamp>600000||!sameSecret(request.headers.get("Authorization"),"Bearer "+nonce))return json({error:"Not authorized"},401);
-      try{return json(await ensureSandboxNetworkWebhook(env,(p,m,b,k)=>paypal(env,p,m,b,k)));}catch{return json({error:"Sandbox webhook setup failed"},502);}
+      try{
+        const transport=(p,m,b,k)=>paypal(env,p,m,b,k);
+        const setup=await ensureSandboxNetworkWebhook(env,transport);
+        let renewal={sandbox:true,state:"UNAVAILABLE",renewalVerified:false};
+        try{renewal=await refreshExistingDailyRenewal(env,transport);}catch{}
+        return json({...setup,renewal});
+      }catch{return json({error:"Sandbox webhook setup failed"},502);}
     }
     if (path === "/renewal-test" && request.method === "GET") return dailyTestHtml();
     if (path === "/renewal-test.js" && request.method === "GET") return dailyTestJs();
