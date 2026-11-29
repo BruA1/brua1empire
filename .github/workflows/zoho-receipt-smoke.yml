@@ -42,4 +42,4 @@ jobs:
             if ! grep -q '"code":"NOT_AUTHORIZED"' <<<"$RESULT"; then break; fi
             sleep 4
           done
-          RESULT="$RESULT" python3 -c 'import json,os; x=json.loads(os.environ["RESULT"]); c=x.get("code","UNKNOWN"); assert isinstance(c,str); print("Zoho test:",c if c.startswith("ZOHO_") or c.startswith("TM_") else "UNVERIFIED"); assert x.get("accepted") is True and c=="ZOHO_ACCEPTED"; print("VERIFIED: API accepted synthetic receipt for BruA1 support; inbox delivery confirmation still required.")'
+          RESULT="$RESULT" python3 -c 'import json,os; x=json.loads(os.environ["RESULT"]); c=x.get("code","UNKNOWN"); assert isinstance(c,str); print("Zoho test:",c if c.startswith("ZOHO_") or c.startswith("TM_") else "UNVERIFIED"); print("Zoho HTTP status:",x.get("httpStatus"),"provider:",x.get("providerCode"),"detail:",x.get("subcode")); assert x.get("accepted") is True and c=="ZOHO_ACCEPTED"; print("VERIFIED: API accepted synthetic receipt for BruA1 support; inbox delivery confirmation still required.")'
