@@ -237,6 +237,8 @@ jobs:
                   except ValueError: return track,"HTTP_"+status
                   if status!="200":
                       code=x.get("code")
+                      reason=x.get("reason")
+                      if code=="TRACK_STORAGE_QA_FAILED" and reason in {"SIZE_BOUND","DIGEST_UNAVAILABLE","OBJECT_METADATA_MISMATCH","INCOMPLETE_OR_FORMAT","WAV_LENGTH_MISMATCH","HASH_MISMATCH","MAPPING_MISMATCH","WRITE_CONFLICT","READBACK_CONFLICT","UNCLASSIFIED"}: return track,code+":"+reason
                       return track,code if code in {"TRACK_STORAGE_QA_FAILED","TRACK_STREAM_QA_FAILED","NOT_AUTHORIZED"} else "HTTP_"+status
               except Exception: return track,"REQUEST_FAILED"
               ok=x.get("verified") is True and x.get("productId")==track and x.get("files")==2 and x.get("storageQaRecorded") is True and x.get("productionOrdersWritten") is False and x.get("livePaymentTested") is False and x.get("publicDeliveryEnabled") is False

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validAudioHeader,auditPrivateAudio,verifyPilotPrivateStorage} from "../fulfillment/audit-private-audio.mjs";
+import {validAudioHeader,auditPrivateAudio,verifyPilotPrivateStorage,inspectAudioBytes} from "../fulfillment/audit-private-audio.mjs";
 test("recognizes MP3 and RIFF/WAVE headers, rejects mismatches",()=>{
  const wav=new TextEncoder().encode("RIFF0000WAVE");
  const mp3=new Uint8Array([73,68,51,4,0,0,0,0,0,0,0,0]);
@@ -46,3 +46,17 @@ for(const id of ["BRUA1-INS-0001","BRUA1-INS-0002"])test("full track storage pro
 });
 
 test("held and unlisted tracks cannot reach private storage",async()=>{const env={LIVE_CHECKOUT_ENABLED:"false",CHECKOUT_ROUTES_ENABLED:"false",REAL_AUDIO_DELIVERY_ENABLED:"false",LICENSE_ISSUANCE_ENABLED:"false",ORDERS_DB:{prepare(){throw Error("Unexpected DB access")}}};for(const id of ["BRUA1-INS-0004","BRUA1-INS-0019","BRUA1-INS-0026","BRUA1-INS-9999"])await assert.rejects(verifyPilotPrivateStorage(env,{id}),/Track not in eligible manifest/);});
+
+import {createHash} from "node:crypto";
+test("incremental audio verification preserves header, byte count and full hash; rejects truncated streams",async t=>{
+ const prior=Object.getOwnPropertyDescriptor(crypto,"DigestStream");
+ Object.defineProperty(crypto,"DigestStream",{configurable:true,value:class extends WritableStream{
+  constructor(algorithm){assert.equal(algorithm,"SHA-256");const h=createHash("sha256");let resolve,reject;const digest=new Promise((a,b)=>{resolve=a;reject=b});super({write(chunk){h.update(chunk)},close(){resolve(h.digest())},abort(e){reject(e)}});this.digest=digest}
+ }});
+ t.after(()=>prior?Object.defineProperty(crypto,"DigestStream",prior):delete crypto.DigestStream);
+ const bytes=new Uint8Array(4096).map((_,i)=>i%256);
+ const source=(end=bytes.length)=>({body:new ReadableStream({start(controller){for(let i=0;i<end;i+=7)controller.enqueue(bytes.subarray(i,Math.min(i+7,end)));controller.close()}}),arrayBuffer(){throw Error("Unexpected buffering")}});
+ const result=await inspectAudioBytes(source(),bytes.length);
+ assert.equal(result.count,bytes.length);assert.deepEqual(result.header,bytes.slice(0,12));assert.equal(result.hash,createHash("sha256").update(bytes).digest("hex"));
+ await assert.rejects(inspectAudioBytes(source(4095),4096),/incomplete/);
+});

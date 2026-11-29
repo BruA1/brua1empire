@@ -132,7 +132,10 @@ export default {
       const id=url.searchParams.get("id");
       if(!/^BRUA1-INS-\d{4}$/.test(id||"")||url.searchParams.getAll("id").length!==1)return respond(400,{verified:false,code:"INVALID_TRACK"});
       try{await verifyPilotPrivateStorage(env,{id});}
-      catch{return respond(502,{verified:false,code:"TRACK_STORAGE_QA_FAILED"});}
+      catch(e){
+        const reasons={"Pilot exceeds bounded read size":"SIZE_BOUND","Asset size outside QA bound":"SIZE_BOUND","Streaming digest unavailable":"DIGEST_UNAVAILABLE","Pilot object changed":"OBJECT_METADATA_MISMATCH","Pilot file incomplete or wrong format":"INCOMPLETE_OR_FORMAT","WAV declared length mismatch":"WAV_LENGTH_MISMATCH","Pilot content changed from recorded hash":"HASH_MISMATCH","Pilot key mismatch":"MAPPING_MISMATCH","Pilot storage evidence write conflict":"WRITE_CONFLICT","Pilot storage evidence readback failed":"READBACK_CONFLICT"};
+        return respond(502,{verified:false,code:"TRACK_STORAGE_QA_FAILED",reason:Object.hasOwn(reasons,e?.message)?reasons[e.message]:"UNCLASSIFIED"});
+      }
       try{
         const result=await probePilotDelivery(env,{id});
         return respond(200,{...result,productId:id,storageQaRecorded:true});

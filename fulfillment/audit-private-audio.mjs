@@ -9,6 +9,33 @@ export function validAudioHeader(format,b){
  if(format==="mp3")return String.fromCharCode(...b.slice(0,3))==="ID3"||(b[0]===255&&(b[1]&224)===224&&(b[1]&24)!==8&&(b[1]&6)!==0);
  return false;
 }
+// Stream actual production objects through Cloudflare's native incremental SHA-256.
+// Node fixture tests use the bounded arrayBuffer fallback only.
+export async function inspectAudioBytes(object,expectedSize){
+ if(!Number.isSafeInteger(expectedSize)||expectedSize<2048||expectedSize>256*1024*1024)throw Error("Asset size outside QA bound");
+ if(object.body&&typeof crypto.DigestStream==="function"){
+  const digest=new crypto.DigestStream("SHA-256"),reader=object.body.getReader(),writer=digest.getWriter();
+  const header=new Uint8Array(12);let count=0;
+  const result=digest.digest;result.catch(()=>{});
+  try{
+   for(;;){
+    const {done,value}=await reader.read();if(done)break;
+    if(!(value instanceof Uint8Array)||count+value.byteLength>expectedSize)throw Error("Pilot file incomplete or wrong format");
+    if(count<12)header.set(value.subarray(0,12-count),count);
+    count+=value.byteLength;await writer.write(value);
+   }
+   await writer.close();
+   if(count!==expectedSize)throw Error("Pilot file incomplete or wrong format");
+   return {header,count,hash:Array.from(new Uint8Array(await result),b=>b.toString(16).padStart(2,"0")).join("")};
+  }catch(e){try{await reader.cancel()}catch{}try{await writer.abort()}catch{}throw e}
+  finally{reader.releaseLock();writer.releaseLock()}
+ }
+ if(expectedSize>48*1024*1024)throw Error("Streaming digest unavailable");
+ const bytes=new Uint8Array(await object.arrayBuffer());
+ if(bytes.byteLength!==expectedSize)throw Error("Pilot file incomplete or wrong format");
+ return {header:bytes.slice(0,12),count:bytes.byteLength,hash:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("")};
+}
+
 export async function auditPrivateAudio(env){
  if(env.LIVE_CHECKOUT_ENABLED!=="false"||env.CHECKOUT_ROUTES_ENABLED!=="false"||env.REAL_AUDIO_DELIVERY_ENABLED!=="false"||env.LICENSE_ISSUANCE_ENABLED!=="false")throw Error("Release lock required");
  const db=env.ORDERS_DB,bucket=env.INSTRUMENTAL_MASTERS;
@@ -45,14 +72,13 @@ export async function verifyPilotPrivateStorage(env,{expected=manifest.assets,id
  for(const a of rows){
   const match=expected.filter(x=>x.product_id===id&&x.format===a.format);
   if(match.length!==1||await sha256(a.r2_object_key)!==match[0].key_sha256)throw Error("Pilot key mismatch");
-  if(!Number.isSafeInteger(a.size_bytes)||a.size_bytes<2048||a.size_bytes>48*1024*1024)throw Error("Pilot exceeds bounded read size");
+  if(!Number.isSafeInteger(a.size_bytes)||a.size_bytes<2048||a.size_bytes>256*1024*1024)throw Error("Pilot exceeds bounded read size");
   const head=await bucket.head(a.r2_object_key);
   const object=await bucket.get(a.r2_object_key);
   if(!head||!object||head.size!==a.size_bytes||object.size!==head.size||!head.etag||object.etag!==head.etag)throw Error("Pilot object changed");
-  const bytes=new Uint8Array(await object.arrayBuffer());
-  if(bytes.byteLength!==a.size_bytes||!validAudioHeader(a.format,bytes))throw Error("Pilot file incomplete or wrong format");
-  if(a.format==="wav"&&new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(4,true)+8!==bytes.byteLength)throw Error("WAV declared length mismatch");
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  const {header,count,hash}=await inspectAudioBytes(object,a.size_bytes);
+  if(!validAudioHeader(a.format,header))throw Error("Pilot file incomplete or wrong format");
+  if(a.format==="wav"&&new DataView(header.buffer,header.byteOffset,header.byteLength).getUint32(4,true)+8!==count)throw Error("WAV declared length mismatch");
   if(a.content_sha256&&a.content_sha256!==hash)throw Error("Pilot content changed from recorded hash");
   verified.push({...a,hash});
  }
