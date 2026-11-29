@@ -62,3 +62,24 @@ test("sandbox registers all ten events, verifies signature, automatically grants
  assert.equal(db.prepare("SELECT access_until FROM network_memberships WHERE member_id='m'").get().access_until,0);
  }finally{db.close();}
 });
+
+test("annual and monthly sandbox plans remain separate, exact and idempotent",async()=>{
+ const {ensurePlan}=await import("../workers/brua1-checkout-sandbox/network-test.mjs");
+ const name="BruA1 Music Network SANDBOX QA",product={id:"PROD-"+"A".repeat(17),name,type:"SERVICE"},plans=[];
+ const paypal=async(path,method="GET",body,key)=>{
+  if(path.startsWith("/v1/catalogs/products?"))return {products:[product]};
+  if(path==="/v1/catalogs/products/"+product.id)return product;
+  if(path.startsWith("/v1/billing/plans?"))return {plans};
+  if(path==="/v1/billing/plans"&&method==="POST"){assert.ok(key);const plan={...body,id:"P-"+String(plans.length+1).repeat(24)};plans.push(plan);return plan;}
+  if(path.startsWith("/v1/billing/plans/"))return plans.find(p=>path.endsWith(p.id));
+  throw Error("Unexpected provider call");
+ };
+ const monthly=await ensurePlan(paypal,"monthly"),annual=await ensurePlan(paypal,"annual");
+ assert.notEqual(monthly,annual);
+ assert.equal(await ensurePlan(paypal,"monthly"),monthly);assert.equal(await ensurePlan(paypal,"annual"),annual);
+ assert.equal(plans.length,2);
+ assert.deepEqual(plans.map(p=>[p.billing_cycles[0].frequency.interval_unit,p.billing_cycles[0].pricing_scheme.fixed_price.value]),[["MONTH","4.99"],["YEAR","49.99"]]);
+ await assert.rejects(ensurePlan(paypal,"weekly"),/Invalid test cycle/);
+ plans[1].billing_cycles[0].pricing_scheme.fixed_price.value="4.99";
+ await assert.rejects(ensurePlan(paypal,"annual"),/Wrong sandbox plan/);
+});
