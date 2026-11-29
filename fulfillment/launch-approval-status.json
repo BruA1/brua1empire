@@ -56,7 +56,9 @@
     "owner_final_business_launch_authorization_received": true,
     "production_private_audio_mapped_size_and_format_header_audit_verified": true,
     "production_full_private_storage_and_synthetic_streaming_all_36_across_runs": true,
-    "production_108_tier_mapping_validation": true
+    "production_108_tier_mapping_validation": true,
+    "zoho_domain_verified_owner_screenshot": true,
+    "zoho_synthetic_receipt_api_and_inbox_delivery_verified": true
   },
   "launch_gates": {
     "exact_legal_seller_name_verified": false,
@@ -289,5 +291,13 @@
     ],
     "payments_enabled": false,
     "customer_purchase_verified": false
+  },
+  "receipt_test_evidence": {
+    "as_of_utc": "2026-11-29T20:32:48Z",
+    "scope": "One synthetic purchase receipt and test license attachment accepted by Zoho and received in owner inbox, confirmed by screenshot; no real charge, actual purchase-bound receipt or buyer license tested.",
+    "workflow_run": "https://github.com/BruA1/brua1empire/actions/runs/46305183418",
+    "provider_accepted": true,
+    "owner_inbox_confirmed": true,
+    "actual_purchase_receipt_verified": false
   }
 }
