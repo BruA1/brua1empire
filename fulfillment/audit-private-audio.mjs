@@ -26,3 +26,41 @@ export async function auditPrivateAudio(env){
  // No rights, listening, or sale flags are modified.
  return {verified:true,tracks:36,mp3:rows.filter(a=>a.format==="mp3").length,wav:rows.filter(a=>a.format==="wav").length,scope:"MAPPED_OBJECT_SIZE_AND_FORMAT_HEADER",paymentsEnabled:false,deliveryEnabled:false};
 }
+
+/** Full-object technical verification of the approved first pilot only.
+ * No listening, ownership, customer delivery, legal or sale approval implied.
+ * The existing admin nonce-protected caller may persist storage-only evidence.
+ */
+export async function verifyPilotPrivateStorage(env,{expected=manifest.assets}={}){
+ if(["LIVE_CHECKOUT_ENABLED","CHECKOUT_ROUTES_ENABLED","REAL_AUDIO_DELIVERY_ENABLED","LICENSE_ISSUANCE_ENABLED"].some(k=>env[k]!=="false"))throw Error("Release lock required");
+ const id="BRUA1-INS-0001",db=env.ORDERS_DB,bucket=env.INSTRUMENTAL_MASTERS;
+ if(!db||!bucket)throw Error("Missing storage bindings");
+ const p=await db.prepare("SELECT title,sale_enabled FROM commerce_products WHERE product_id=?").bind(id).first();
+ if(p?.title!=="108 in the Shade"||p.sale_enabled!==0)throw Error("Unexpected pilot");
+ const rows=(await db.prepare("SELECT format,r2_object_key,size_bytes,content_sha256 FROM commerce_audio_assets WHERE product_id=? ORDER BY format").bind(id).all()).results;
+ if(rows.length!==2||rows[0].format!=="mp3"||rows[1].format!=="wav")throw Error("Incomplete pilot mapping");
+ const verified=[];
+ for(const a of rows){
+  const match=expected.filter(x=>x.product_id===id&&x.format===a.format);
+  if(match.length!==1||await sha256(a.r2_object_key)!==match[0].key_sha256)throw Error("Pilot key mismatch");
+  if(!Number.isSafeInteger(a.size_bytes)||a.size_bytes<2048||a.size_bytes>48*1024*1024)throw Error("Pilot exceeds bounded read size");
+  const head=await bucket.head(a.r2_object_key);
+  const object=await bucket.get(a.r2_object_key);
+  if(!head||!object||head.size!==a.size_bytes||object.size!==head.size||!head.etag||object.etag!==head.etag)throw Error("Pilot object changed");
+  const bytes=new Uint8Array(await object.arrayBuffer());
+  if(bytes.byteLength!==a.size_bytes||!validAudioHeader(a.format,bytes))throw Error("Pilot file incomplete or wrong format");
+  if(a.format==="wav"&&new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(4,true)+8!==bytes.byteLength)throw Error("WAV declared length mismatch");
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  if(a.content_sha256&&a.content_sha256!==hash)throw Error("Pilot content changed from recorded hash");
+  verified.push({...a,hash});
+ }
+ const [mp3,wav]=verified;
+ // Both original mappings must still be present and sales locked in this single SQL statement.
+ const condition="product_id=? AND ((format='mp3' AND r2_object_key=? AND size_bytes=? AND (content_sha256 IS NULL OR content_sha256=?)) OR (format='wav' AND r2_object_key=? AND size_bytes=? AND (content_sha256 IS NULL OR content_sha256=?)))";
+ const args=[id,mp3.r2_object_key,mp3.size_bytes,mp3.hash,wav.r2_object_key,wav.size_bytes,wav.hash];
+ const update=await db.prepare("UPDATE commerce_audio_assets SET private_r2_qa_pass=1,content_sha256=CASE format WHEN 'mp3' THEN ? ELSE ? END WHERE "+condition+" AND (SELECT COUNT(*) FROM commerce_audio_assets WHERE "+condition+")=2 AND EXISTS(SELECT 1 FROM commerce_products WHERE product_id=? AND sale_enabled=0)").bind(mp3.hash,wav.hash,...args,...args,id).run();
+ if(update.meta?.changes!==2)throw Error("Pilot storage evidence write conflict");
+ const readback=(await db.prepare("SELECT format,content_sha256,private_r2_qa_pass FROM commerce_audio_assets WHERE product_id=? ORDER BY format").bind(id).all()).results;
+ if(readback.length!==2||readback.some((a,i)=>a.format!==verified[i].format||a.content_sha256!==verified[i].hash||a.private_r2_qa_pass!==1))throw Error("Pilot storage evidence readback failed");
+ return {verified:true,files:2,scope:"FULL_OBJECT_READ_HASH_AND_FORMAT",storageQaRecorded:true,paymentsEnabled:false,deliveryEnabled:false};
+}

@@ -200,6 +200,9 @@ jobs:
           COVERAGE="$COVERAGE" python3 -c 'import json,os; x=json.loads(os.environ["COVERAGE"]); assert x["verified"] and x["commerceEventsPreserved"] and x["subscriptionEventCoverageComplete"] and x["registeredSubscriptionEvents"]==10 and not x["missingSubscriptionEvents"]; print("VERIFIED: ten live subscription notifications registered on existing webhook; original commerce events preserved. Billing remains locked.")'
           BINDING="$(curl --silent --show-error --fail-with-body --max-time 30 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/audit-network-reconciliation")"
           BINDING="$BINDING" python3 -c 'import json,os;x=json.loads(os.environ["BINDING"]);assert x["verified"] and x["queueReady"] and x["reconciliationEnabled"] and not x["enrollmentEnabled"];print("VERIFIED: production subscription queue and isolated membership database bound; reconciliation enabled, paid enrollment locked. Existing bound enrollments:",x["boundEnrollments"])'
+          # Record technical evidence for only the first pilot while all sales locks remain closed.
+          PILOT="$(curl --silent --show-error --fail-with-body --max-time 100 -X POST -H "Authorization: Bearer $PROBE_TOKEN" "https://brua1-checkout-production.a1productions0527.workers.dev/internal/verify-pilot-private-storage")"
+          PILOT="$PILOT" python3 -c 'import os,json; x=json.loads(os.environ["PILOT"]); assert x["verified"] and x["files"]==2 and x["storageQaRecorded"] and not x["paymentsEnabled"] and not x["deliveryEnabled"]; print("VERIFIED: full pilot MP3/WAV reads and content hashes recorded; rights, listening, tax and delivery release flags unchanged.")'
           rm -f "$RUNNER_TEMP/network-plan-mappings.json"
 
       - name: Confirm founding beta still operational and billing remains disabled
