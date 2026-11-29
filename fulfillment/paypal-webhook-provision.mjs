@@ -56,3 +56,35 @@ export async function auditExistingWebhook(env,transport=fetch){
  const missing=SUBSCRIPTION_EVENTS.filter(n=>!names.has(n)&&!names.has("*"));
  return {verified:true,commerceEventsPreserved:true,missingSubscriptionEvents:missing,subscriptionEventCoverageComplete:missing.length===0,webhookChanged:false};
 }
+
+// Extend only the existing verified live webhook. Never create orders,
+// subscriptions, additional webhooks, or remove any existing event type.
+export async function extendExistingWebhookForNetwork(env,transport=fetch){
+ const initial=await auditExistingWebhook(env,transport);
+ if(!initial.missingSubscriptionEvents.length)return {...initial,registeredSubscriptionEvents:10};
+ const auth=await transport(BASE+"/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(env.PAYPAL_CLIENT_ID+":"+env.PAYPAL_CLIENT_SECRET),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});
+ if(!auth.ok)throw Error("OAuth failed");
+ const token=(await auth.json()).access_token;
+ if(typeof token!=="string"||!token)throw Error("Missing token");
+ const headers={Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"};
+ const path=BASE+"/v1/notifications/webhooks/"+env.PAYPAL_WEBHOOK_ID;
+ const response=await transport(path,{method:"GET",headers});
+ if(!response.ok)throw Error("Webhook readback unavailable");
+ const w=await response.json();
+ if(w.id!==env.PAYPAL_WEBHOOK_ID||!matches(w)||!Array.isArray(w.event_types))throw Error("Existing webhook mismatch");
+ const existing=w.event_types.map(t=>t.name);
+ if(existing.some(n=>typeof n!=="string"||!n))throw Error("Invalid event list");
+ const missing=SUBSCRIPTION_EVENTS.filter(n=>!existing.includes(n)&&!existing.includes("*"));
+ if(missing.length){
+  const all=[...new Set([...existing,...missing])];
+  const patch=await transport(path,{method:"PATCH",headers,body:JSON.stringify([{op:"replace",path:"/event_types",value:all.map(name=>({name}))}])});
+  if(!patch.ok)throw Error("Webhook update rejected");
+ }
+ const after=await transport(path,{method:"GET",headers});
+ if(!after.ok)throw Error("Webhook readback failed");
+ const current=await after.json(),names=current.event_types?.map(t=>t.name)||[];
+ if(current.id!==env.PAYPAL_WEBHOOK_ID||!matches(current)||![...existing,...SUBSCRIPTION_EVENTS].every(n=>names.includes(n)||names.includes("*")))throw Error("Webhook event preservation check failed");
+ const final=await auditExistingWebhook(env,transport);
+ if(!final.subscriptionEventCoverageComplete)throw Error("Incomplete subscription event coverage");
+ return {...final,webhookChanged:missing.length>0,registeredSubscriptionEvents:10};
+}
