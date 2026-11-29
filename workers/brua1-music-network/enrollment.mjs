@@ -48,7 +48,7 @@ export async function refreshEnrollment(db,broker,memberId,now){
   stmt(db,"UPDATE network_enrollments SET status='BOUND' WHERE id=? AND EXISTS(SELECT 1 FROM network_memberships WHERE member_id=? AND provider_subscription_id=? AND status IN ('ACTIVE','CANCELED') AND access_until>0)",row.id,memberId,binding.subscriptionId)
  ]);
  if(results[0]?.meta?.changes!==1||results[1]?.meta?.changes!==1)throw Error("Concurrent or conflicting membership refresh");
- return {status:d.status,accessUntil:d.accessUntil};
+ return {status:d.status,accessUntil:d.accessUntil,reason:d.reason};
 }
 
 export async function cancelEnrollment(db,broker,memberId,now){
