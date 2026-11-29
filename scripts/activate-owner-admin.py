@@ -44,12 +44,16 @@ state=get(path+"/subdomain")
 require(state.get("enabled") is True and state.get("previews_enabled") is not True,"Production URL must be enabled with previews disabled")
 # Read the already-created Access application; do not alter Access policies.
 apps=get("/access/apps?per_page=100",access_token)
-matching=[a for a in apps if a.get("name")==worker+" - Cloudflare Workers"]
-require(len(matching)==1,"Exact owner Access application not found")
+workers=get("/workers/workers?per_page=100")
+owner_workers=[w for w in workers if w.get("name")==worker]
+require(len(owner_workers)==1 and isinstance(owner_workers[0].get("id"),str),"Immutable owner Worker ID not found")
+worker_id=owner_workers[0]["id"]
+def matches_worker(a):
+    dest=a.get("destinations") or []
+    return len(dest)==1 and dest[0].get("type")=="worker" and dest[0].get("worker_id")==worker_id
+matching=[a for a in apps if matches_worker(a)]
+require(len(matching)==1,"Exact all-traffic Access application not found by immutable Worker ID")
 app=matching[0]
-dest=app.get("destinations") or []
-ids={v for v in (s.get("id"),s.get("tag"),s.get("worker_id")) if isinstance(v,str)}
-require(len(dest)==1 and dest[0].get("type")=="worker" and dest[0].get("worker_id") in ids,"Unable to verify exact all-traffic Worker destination")
 aud=app.get("aud","")
 require(re.fullmatch(r"[a-f0-9]{64}",aud),"Access audience missing")
 policies=get("/access/apps/"+app["id"]+"/policies?per_page=100",access_token)
