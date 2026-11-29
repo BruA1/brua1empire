@@ -250,10 +250,12 @@ jobs:
           assert set(targets).issubset(ids)
           results=[("BRUA1-INS-0001","PASS")] # Verified by the two preceding pilot requests.
           for track in targets:
-              status=check(track)
+              checked_id,status=check(track)
+              assert checked_id==track
               if status in {"HTTP_503","HTTP_429","TRANSPORT_FAILED"}:
                   time.sleep(8)
-                  status=check(track)
+                  checked_id,status=check(track)
+                  assert checked_id==track
               results.append((track,status))
               print("Track private delivery QA:",track,status,flush=True)
           passed=sum(status=="PASS" for _,status in results)
