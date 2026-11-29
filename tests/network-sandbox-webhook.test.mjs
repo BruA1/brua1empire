@@ -1,0 +1,57 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import fs from "node:fs";
+import {ensureSandboxNetworkWebhook,receiveSandboxNetworkWebhook,processSandboxNetworkInbox} from "../workers/brua1-checkout-sandbox/network-test.mjs";
+import {NETWORK_EVENTS} from "../workers/brua1-music-network/reconcile-inbox.mjs";
+import {SUBSCRIPTION_EVENTS} from "../fulfillment/paypal-webhook-provision.mjs";
+const url="https://brua1-checkout-sandbox.a1productions0527.workers.dev/api/network-webhook";
+function adapter(db){
+ function wrap(sql,args=[]){return {bind(...a){return wrap(sql,a)},first:async()=>db.prepare(sql).get(...args)||null,all:async()=>({results:db.prepare(sql).all(...args)}),run:async()=>({meta:{changes:Number(db.prepare(sql).run(...args).changes)}})};}
+ return {prepare:wrap,batch:async items=>{db.exec("BEGIN");try{const out=[];for(const i of items)out.push(await i.run());db.exec("COMMIT");return out;}catch(e){db.exec("ROLLBACK");throw e;}}};
+}
+test("sandbox registers all ten events, verifies signature, automatically grants access, dedupes, and reconciles refund",async()=>{
+ const db=new DatabaseSync(":memory:");db.exec(fs.readFileSync("workers/brua1-music-network/schema.sql","utf8"));
+ try{
+ const env={PAYPAL_ENVIRONMENT:"sandbox",ORDERS_DB:adapter(db)},now=Math.floor(Date.now()/1000),sub="I-TEST123456",plan="P-"+"A".repeat(24),custom="custom-id",saleId="SALE123456",refundId="REFUND123456",webhookId="WEBHOOK123456";
+ db.prepare("INSERT INTO network_members VALUES('m','Test','ACTIVE',?)").run(now);
+ db.prepare("INSERT INTO network_billing_plans VALUES('monthly',?,499,'USD',1)").run(plan);
+ db.prepare("INSERT INTO network_enrollments(id,member_id,cycle,provider_plan_id,custom_id,provider_subscription_id,terms_version,created_at,status) VALUES('e','m','monthly',?,?,?,'V1',?,'APPROVAL_PENDING')").run(plan,custom,sub,now);
+ const iso=t=>new Date(t*1000).toISOString(),last=iso(now-3600),next=iso(now+29*86400);
+ let w=null,created=0,verified=true,paymentStatus="COMPLETED",subscriptionStatus="ACTIVE";
+ const paypal=async(path,method="GET",body)=>{
+  if(path==="/v1/notifications/webhooks"&&method==="GET")return {webhooks:w?[w]:[]};
+  if(path==="/v1/notifications/webhooks"&&method==="POST"){created++;w={id:webhookId,...body};return w;}
+  if(path==="/v1/notifications/webhooks/"+webhookId&&method==="GET")return w;
+  if(path==="/v1/notifications/verify-webhook-signature"){assert.equal(body.webhook_id,webhookId);return {verification_status:verified?"SUCCESS":"FAILURE"};}
+  if(path==="/v1/billing/subscriptions/"+sub)return {id:sub,plan_id:plan,custom_id:custom,status:subscriptionStatus,billing_info:{failed_payments_count:0,outstanding_balance:{currency_code:"USD",value:"0.00"},last_payment:{time:last,amount:{currency_code:"USD",value:"4.99"}},next_billing_time:next}};
+  if(path.startsWith("/v1/billing/subscriptions/"+sub+"/transactions?"))return {transactions:[{id:saleId,status:paymentStatus,time:last,amount_with_breakdown:{gross_amount:{currency_code:"USD",value:"4.99"}}}]};
+  if(path==="/v1/payments/refund/"+refundId)return {id:refundId,state:"completed",sale_id:saleId};
+  if(path==="/v1/payments/sale/"+saleId)return {id:saleId,billing_agreement_id:sub};
+  throw Error("Unexpected provider operation "+path);
+ };
+ assert.deepEqual(NETWORK_EVENTS,SUBSCRIPTION_EVENTS);
+ await assert.rejects(ensureSandboxNetworkWebhook({...env,PAYPAL_ENVIRONMENT:"live"},paypal),/Sandbox only/);
+ assert.equal((await ensureSandboxNetworkWebhook(env,paypal)).events,10);
+ await ensureSandboxNetworkWebhook(env,paypal);assert.equal(created,1);
+ const receive=(id,type,resource)=>receiveSandboxNetworkWebhook(env,new Request(url,{method:"POST",headers:{"Content-Type":"application/json","paypal-transmission-id":"test","paypal-transmission-time":"test","paypal-cert-url":"https://example.invalid/cert","paypal-auth-algo":"test","paypal-transmission-sig":"test"},body:JSON.stringify({id,event_type:type,resource})}),paypal);
+ verified=false;assert.equal((await receive("FORGED",NETWORK_EVENTS[1],{id:sub})).status,400);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM network_verified_inbox").get().n,0);
+ verified=true;
+ assert.equal((await receive("ACTIVATED",NETWORK_EVENTS[1],{id:sub})).status,200);
+ assert.equal(db.prepare("SELECT status FROM network_memberships WHERE member_id='m'").get().status,"ACTIVE");
+ assert.equal(db.prepare("SELECT status FROM network_verified_inbox WHERE event_id='ACTIVATED'").get().status,"RECONCILED");
+ await receive("ACTIVATED",NETWORK_EVENTS[1],{id:sub});
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM network_verified_inbox").get().n,1);
+ await receive("PAID","PAYMENT.SALE.COMPLETED",{id:saleId,billing_agreement_id:sub});
+ assert.equal(db.prepare("SELECT status FROM network_verified_inbox WHERE event_id='PAID'").get().status,"RECONCILED");
+ await receive("REFUND","PAYMENT.SALE.REFUNDED",{id:refundId});
+ assert.equal(db.prepare("SELECT outcome FROM network_verified_inbox WHERE event_id='REFUND'").get().outcome,"PAYMENT_READBACK_PENDING");
+ paymentStatus="REFUNDED";
+ db.prepare("UPDATE network_verified_inbox SET next_attempt_at=0 WHERE event_id='REFUND'").run();
+ await processSandboxNetworkInbox(env,paypal);
+ assert.equal(db.prepare("SELECT status FROM network_verified_inbox WHERE event_id='REFUND'").get().status,"RECONCILED");
+ assert.equal(db.prepare("SELECT status FROM network_memberships WHERE member_id='m'").get().status,"SUSPENDED");
+ assert.equal(db.prepare("SELECT access_until FROM network_memberships WHERE member_id='m'").get().access_until,0);
+ }finally{db.close();}
+});
