@@ -1,0 +1,18 @@
+# BruA1 OS — mandatory Boss backend review
+CEO directive: Website Admin Secretary can write frontend and backend code for the private Executive Command Center. Backend work requires Boss approval of the exact PR head before merge/deployment. All coordination stays in the Boss–Admin Development Bridge; never store credentials or private member data there.
+
+## Enforcement
+- Protected source: owner-admin Worker files except dashboard.mjs, owner-admin tests, and activation script. Review-policy/runner/workflow edits also require the protected PR review.
+- PR check reads GitHub review records, checks the configured distinct Boss login, excludes PR author self-approval, requires APPROVED on current head, and rejects stale/revoked decisions. It checks protected renames as well.
+- The existing owner dashboard production workflow checks the backend tree before receiving deployment secrets. For a changed tree it finds the latest first-parent backend-changing commit, requires its unique merged PR to have pre-merge approval, and compares the entire backend tree to the approved head. Previously deployed baseline is allowed unchanged; unrelated storefront and UI-only changes do not require new backend approval.
+- The coding proposal workflow remains read-only; it never merges or deploys.
+- Never allow an agent to edit the review policy or workflow and approve its own edits. Boss approval must be an independent GitHub identity, not a sheet status, comment, shared user account or agent-supplied boolean.
+
+## Remaining owner configuration
+1. Establish separately authenticated Boss reviewer and Admin Secretary developer identities; set repository Actions variable OS_BOSS_REVIEWER_LOGIN to the exact Boss login. Do not share GitHub credentials. Boss needs ability to review, Secretary needs scoped development access.
+2. Configure a main-branch ruleset requiring a PR, current approval, dismissal of stale approvals, and required check "Boss approval — exact backend revision"; restrict bypass and direct pushes. Protect the review gate/workflows using repository rules and code ownership. Confirm the check is attached to the latest PR head on both synchronize and review events. Repository-wide rules can affect unrelated departments; coordinate any rollout.
+3. Keep production environment secrets inaccessible to proposal jobs; require independently reviewed deployment and prevent bypass of protection. Until repository protection is independently verified, the check is a deployment safeguard, not an unbypassable merge lock.
+4. Run an isolated negative PR test (no approval, stale approval, self-approval), followed by valid distinct review and check, then verify deployment. No tests against customer/payment data.
+5. Never enable paid autonomous execution until separate credentials and aggregate spending limits are in place.
+
+The initial policy installation is CEO-authorized bootstrap work; the prior base does not yet contain the gate. Existing production backend is pinned by BASELINE in scripts/os-boss-review.py; do not advance it to bypass review.
