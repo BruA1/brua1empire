@@ -78,7 +78,9 @@ test("buyer session receives only paid format and cannot reset three-use grant",
  const request=()=>new Request("https://example.invalid/api/checkout/download",{method:"POST",headers:{Authorization:"Bearer "+a.grants[0].token,Origin:"https://brua1.com"}});
  for(let i=0;i<3;i++){const res=await buyerDownload(f.env,request());assert.equal(res.status,200);assert.equal((await res.arrayBuffer()).byteLength,4096);}
  assert.equal((await buyerDownload(f.env,request())).status,403);
- await assert.rejects(buyerGrants(f.env,session,f.transport),/exhausted/);
+ const recovered=await buyerGrants(f.env,session,f.transport);
+ assert.equal(recovered.licenseDocument,a.licenseDocument);
+ assert.deepEqual(recovered.grants,[{format:"mp3",unavailable:true,reason:"EXPIRED_OR_EXHAUSTED"}]);
  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM commerce_download_grants").get().n,1);
  f.sqlite.close();
 });
@@ -179,5 +181,26 @@ test("signed subscription notifications queue once, never grant access, and reje
   await assert.rejects(receiveVerifiedWebhook(env,headers,bad,async(url,opts)=>url.endsWith("verify-webhook-signature")?Response.json({verification_status:"FAILURE"}):f.transport(url,opts)),/signature/);
   await assert.rejects(receiveVerifiedWebhook(env,headers,{...bad,id:"INVALID",resource:{}},f.transport),/resource ID/);
   assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM commerce_webhook_inbox").get().n,10);
+ }finally{f.sqlite.close();}
+});
+
+test("premium license and WAV remain available after MP3 allowance is exhausted",async()=>{
+ const f=await fixture("premium");
+ try{
+  const session=await f.service.begin(f.input);await f.service.create(session);const paid=await f.service.capture(session);
+  const original=await buyerGrants(f.env,session,f.transport),mp3=original.grants.find(g=>g.format==="mp3"),wav=original.grants.find(g=>g.format==="wav");
+  const download=token=>buyerDownload(f.env,new Request("https://example.invalid/api/checkout/download",{method:"POST",headers:{Authorization:"Bearer "+token,Origin:"https://brua1.com"}}));
+  for(let i=0;i<3;i++){const r=await download(mp3.token);assert.equal(r.status,200);await r.arrayBuffer();}
+  const recovered=await buyerGrants(f.env,session,f.transport);
+  assert.equal(recovered.licenseDocument,paid.licenseDocument);
+  assert.deepEqual(recovered.grants[0],{format:"mp3",unavailable:true,reason:"EXPIRED_OR_EXHAUSTED"});
+  assert.deepEqual(recovered.grants[1],wav);
+  assert.equal((await download(mp3.token)).status,403);
+  const r=await download(wav.token);assert.equal(r.status,200);await r.arrayBuffer();
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM commerce_download_grants").get().n,2);
+  f.sqlite.prepare("UPDATE commerce_download_grants SET expires_at_epoch=1 WHERE format='wav'").run();
+  assert.ok((await buyerGrants(f.env,session,f.transport)).grants.every(g=>g.unavailable===true&&!g.token));
+  f.sqlite.prepare("UPDATE commerce_licenses SET revoked_at='2026-11-29' WHERE paypal_order_id=?").run(orderId);
+  await assert.rejects(buyerGrants(f.env,session,f.transport),/No validated/);
  }finally{f.sqlite.close();}
 });

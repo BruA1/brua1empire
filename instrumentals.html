@@ -118,8 +118,10 @@ async function finishCheckout(session){
   resultButton("Download licensing agreement",()=>downloadBlob(new Blob([receipt.licenseDocument],{type:"text/plain;charset=utf-8"}),"BruA1-Licensing-Agreement.txt"));
   const delivery=await checkoutPost("/api/checkout/grants",args);
   const expected=formatByTier[session.tier];
-  if(delivery.licenseId!==receipt.licenseId||delivery.licenseDocument!==receipt.licenseDocument||!Array.isArray(delivery.grants)||!expected||delivery.grants.length!==expected.length||!expected.every(fmt=>delivery.grants.filter(g=>g.format===fmt).length===1)||delivery.grants.some(g=>!/^([a-f0-9]{64})$/.test(g.token||"")||g.maxDownloads!==3||!Number.isInteger(g.expiresAtEpoch)||g.expiresAtEpoch<=Date.now()/1000))throw Error("Delivery not verified");
+  if(delivery.licenseId!==receipt.licenseId||delivery.licenseDocument!==receipt.licenseDocument||!Array.isArray(delivery.grants)||!expected||delivery.grants.length!==expected.length||!expected.every(fmt=>delivery.grants.filter(g=>g.format===fmt).length===1)||delivery.grants.some(g=>g.unavailable===true?g.reason!=="EXPIRED_OR_EXHAUSTED"||Object.hasOwn(g,"token"):!/^([a-f0-9]{64})$/.test(g.token||"")||g.maxDownloads!==3||!Number.isInteger(g.expiresAtEpoch)))throw Error("Delivery not verified");
+  let unavailable=0;
   for(const grant of delivery.grants){
+   if(grant.unavailable===true||grant.expiresAtEpoch<=Date.now()/1000){unavailable++;continue;}
    const b=resultButton("Download "+grant.format.toUpperCase(),async()=>{
     b.disabled=true;
     try{
@@ -131,7 +133,7 @@ async function finishCheckout(session){
    });
   }
   saveSession({...session,phase:"delivered"});
-  purchaseStatus.textContent="Payment verified. Your licensing agreement and purchased audio are ready. Download links expire in 15 minutes and allow three uses each.";
+  purchaseStatus.textContent=unavailable?"Payment verified. Your license remains downloadable. Some audio authorizations have expired or been exhausted. Save any available formats or contact brua1@brua1.com with order "+session.orderId+" for verified support.":"Payment verified. Your licensing agreement and purchased audio are ready. Download links expire in 15 minutes and allow three uses each.";
   resultButton("Finish after saving your files",()=>{sessionStorage.removeItem(SESSION_KEY);history.replaceState(null,"",location.pathname);purchaseActions.replaceChildren();purchaseStatus.textContent="Thank you for your purchase. Keep your license and PayPal receipt.";});
  }catch{
   purchaseStatus.textContent="Payment or delivery needs verification. Do not pay again. Retry this order or contact brua1@brua1.com with order "+session.orderId+".";

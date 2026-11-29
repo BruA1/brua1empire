@@ -127,6 +127,13 @@ console.log("PASS: 39 playable previews unchanged, 36 sets of 3 visible license 
  await recovered.buttons().find(b=>b.textContent==="Recover license and downloads").handlers.click();
  assert(recovered.buttons().some(b=>b.textContent==="Download MP3"));
  assert(!recovered.calls.some(c=>c.p==="/api/create-order"));
+ const premiumStorage=new Map([[key,JSON.stringify({...session,tier:"premium",productId:offer.productId,orderId,phase:"delivered"})]]);
+ const partial=browser({storage:premiumStorage,grants:[{format:"mp3",unavailable:true,reason:"EXPIRED_OR_EXHAUSTED"},{...grant,format:"wav"}]});
+ await partial.buttons().find(b=>b.textContent==="Recover license and downloads").handlers.click();
+ assert(partial.buttons().some(b=>b.textContent==="Download licensing agreement"));
+ assert(partial.buttons().some(b=>b.textContent==="Download WAV"));
+ assert(!partial.buttons().some(b=>b.textContent==="Download MP3"));
+ assert(partial.e("purchaseStatus").textContent.includes("expired or been exhausted"));
  const bad=browser({storage:first.storage,query:"?checkout=return&token=WRONGORDER"});
  assert.equal(bad.calls.length,0);
  const wrongFormat=browser({storage:first.storage,grants:[grant,{...grant,format:"wav"}]});
