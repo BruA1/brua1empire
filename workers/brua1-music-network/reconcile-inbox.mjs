@@ -27,17 +27,21 @@ export async function reconcileNetworkInboxReference(env,broker,reference,now){
  if(!row)return {outcome:"BINDING_PENDING"};
  let readBroker=broker;
  if(tx){
-  const data=await broker.readSubscription({subscriptionId:sub,planId:row.provider_plan_id,customId:row.custom_id});
+  readBroker={...broker,readSubscription:async binding=>{
+  const data=await broker.readSubscription(binding);
   const s=data.subscription;
   if(s?.id!==sub||s.plan_id!==row.provider_plan_id||s.custom_id!==row.custom_id||s.plan_overridden===true||String(s.quantity??"1")!=="1")throw Error("Subscription binding mismatch");
   const payment=data.transactions?.find(t=>t.id===tx);
   const state=type==="PAYMENT.SALE.COMPLETED"?["COMPLETED"]:["REFUNDED","PARTIALLY_REFUNDED","REVERSED"];
   // Provider eventual consistency must not turn a refund event into an access grant.
-  if(!payment||!state.includes(payment.status))return {outcome:"PAYMENT_READBACK_PENDING"};
-  readBroker={...broker,readSubscription:async()=>data};
+  if(!payment||!state.includes(payment.status))throw Error("PAYMENT_READBACK_PENDING");
+  return data;
+  }};
  }
- const result=await refreshEnrollment(db,readBroker,row.member_id,now);
- return {outcome:"RECONCILED",status:result.status,accessUntil:result.accessUntil};
+ try{
+  const result=await refreshEnrollment(db,readBroker,row.member_id,now);
+  return {outcome:"RECONCILED",status:result.status,accessUntil:result.accessUntil};
+ }catch(e){if(e.message==="PAYMENT_READBACK_PENDING")return {outcome:"PAYMENT_READBACK_PENDING"};throw e;}
 }
 // Bounded retry queue. Failed or unbound events remain pending with retry backoff.
 // Duplicate callbacks are harmless; the entitlement ledger uses revision checks.
