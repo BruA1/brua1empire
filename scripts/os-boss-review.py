@@ -43,7 +43,8 @@ def local_tree(commit):
     rows=git("ls-tree","-r",commit).splitlines()
     return {p:(mode,sha) for line in rows if line for meta,p in [line.split("\t",1)] for mode,kind,sha in [meta.split()] if backend(p)}
 def remote_tree(commit):
-    result=api("/repos/BruA1/brua1empire/git/trees/"+commit+"?recursive=1")
+    commit_data=api("/repos/BruA1/brua1empire/git/commits/"+commit)
+    result=api("/repos/BruA1/brua1empire/git/trees/"+commit_data["tree"]["sha"]+"?recursive=1")
     require(not result.get("truncated"),"Incomplete approved tree")
     return {r["path"]:(r["mode"],r["sha"]) for r in result["tree"] if r["type"]=="blob" and backend(r["path"])}
 def check_pr(number):
@@ -82,6 +83,10 @@ def selftest():
         else: raise AssertionError("Invalid approval accepted")
     assert backend(PREFIX+"auth.mjs") and protected(".github/workflows/os-boss-review.yml")
     assert not backend(PREFIX+"dashboard.mjs") and not protected("index.html")
+    # A review after merge is not pre-merge authorization.
+    try: approval({**p,"merged_at":"2026-11-28T00:00:00Z"},[good],"boss-agent")
+    except RuntimeError: pass
+    else: raise AssertionError("Post-merge approval accepted")
     print("PASS: valid, missing, stale, self, revoked approvals and scope tests")
 if __name__=="__main__":
     try:
