@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import fs from "node:fs";
-import {ensureSandboxNetworkWebhook,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,handleNetworkSandbox} from "../workers/brua1-checkout-sandbox/network-test.mjs";
+import {ensureSandboxNetworkWebhook,receiveSandboxNetworkWebhook,processSandboxNetworkInbox,handleNetworkSandbox,handleDailyRenewalSandbox} from "../workers/brua1-checkout-sandbox/network-test.mjs";
 import {NETWORK_EVENTS} from "../workers/brua1-music-network/reconcile-inbox.mjs";
 import {SUBSCRIPTION_EVENTS} from "../fulfillment/paypal-webhook-provision.mjs";
 const url="https://brua1-checkout-sandbox.a1productions0527.workers.dev/api/network-webhook";
@@ -115,7 +115,53 @@ test("annual and monthly sandbox plans remain separate, exact and idempotent",as
  assert.equal(await ensurePlan(paypal,"monthly"),monthly);assert.equal(await ensurePlan(paypal,"annual"),annual);
  assert.equal(plans.length,2);
  assert.deepEqual(plans.map(p=>[p.billing_cycles[0].frequency.interval_unit,p.billing_cycles[0].pricing_scheme.fixed_price.value]),[["MONTH","4.99"],["YEAR","49.99"]]);
+ const daily=await ensurePlan(paypal,"daily");
+ assert.notEqual(daily,monthly);assert.notEqual(daily,annual);
+ assert.equal(await ensurePlan(paypal,"daily"),daily);
+ assert.equal(plans.length,3);assert.equal(plans[2].billing_cycles[0].frequency.interval_unit,"DAY");assert.equal(plans[2].billing_cycles[0].total_cycles,3);
  await assert.rejects(ensurePlan(paypal,"weekly"),/Invalid test cycle/);
  plans[1].billing_cycles[0].pricing_scheme.fixed_price.value="4.99";
  await assert.rejects(ensurePlan(paypal,"annual"),/Wrong sandbox plan/);
+});
+
+test("daily renewal QA requires distinct signed settled payments and retains evidence without a browser session",async(t)=>{
+ const db=new DatabaseSync(":memory:");
+ db.exec(fs.readFileSync("workers/brua1-music-network/schema.sql","utf8"));
+ db.exec(fs.readFileSync("workers/brua1-checkout-sandbox/schema-matrix.sql","utf8"));
+ try{
+  const now=Math.floor(Date.now()/1000),firstAt=now-25*3600,renewedAt=firstAt+86400;
+  const origin=new URL(url).origin,sub="I-DAILY123456",plan="P-"+"D".repeat(24),custom="daily-test-qa",iso=x=>new Date(x*1000).toISOString();
+  let last=firstAt,next=firstAt+86400,providerStatus="ACTIVE",transactions=[],cancelCalls=0;
+  t.mock.method(Date,"now",()=> (firstAt+3600)*1000);
+  db.prepare("INSERT INTO network_daily_renewal_qa(singleton,request_id,provider_plan_id,provider_subscription_id,created_at) VALUES(1,?,?,?,?)").run(custom,plan,sub,firstAt-60);
+  const env={PAYPAL_ENVIRONMENT:"sandbox",ORDERS_DB:adapter(db)};
+  const paypal=async(path,method="GET")=>{
+   if(path==="/v1/billing/subscriptions/"+sub)return {id:sub,plan_id:plan,custom_id:custom,status:providerStatus,billing_info:{failed_payments_count:0,outstanding_balance:{currency_code:"USD",value:"0.00"},last_payment:{time:iso(last),amount:{currency_code:"USD",value:"4.99"}},next_billing_time:iso(next)}};
+   if(path.startsWith("/v1/billing/subscriptions/"+sub+"/transactions?"))return {transactions};
+   if(path==="/v1/billing/subscriptions/"+sub+"/cancel"&&method==="POST"){cancelCalls++;providerStatus="CANCELLED";return {};}
+   throw Error("Unexpected provider operation "+path);
+  };
+  const call=(action="check",data={})=>handleDailyRenewalSandbox({env,path:"/api/renewal-test/"+action,data,origin,paypal});
+  const payment=(id,at)=>({id,time:iso(at),status:"COMPLETED",amount_with_breakdown:{gross_amount:{currency_code:"USD",value:"4.99"}}});
+  const signed=(id)=>db.prepare("INSERT INTO network_verified_inbox(event_id,event_type,resource_id,subscription_hint,next_attempt_at) VALUES(?,'PAYMENT.SALE.COMPLETED',?,?,?)").run("EVENT-"+id,id,sub,now);
+  transactions=[payment("FIRST",firstAt)];
+  assert.equal((await (await call()).json()).firstPaymentVerified,false);
+  signed("FIRST");
+  const first=await (await call()).json();
+  assert.equal(first.firstPaymentVerified,true);assert.equal(first.firstAccessUntil,next);assert.equal(first.renewalVerified,false);
+  // Subsequent request has no session token. Only server-stored binding is used.
+  t.mock.method(Date,"now",()=>now*1000);
+  last=renewedAt;next=last+86400;transactions.push(payment("SECOND",last));
+  assert.equal((await (await call()).json()).renewalVerified,false);
+  signed("SECOND");
+  const result=await (await call()).json();
+  assert.equal(result.renewalVerified,true);assert.equal(result.completedPayments,2);assert.equal(result.signedPaymentEvents,2);assert.equal(result.renewalAccessUntil,next);
+  assert.equal((await (await call()).json()).renewalVerified,true);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM network_members").get().n,0);
+  assert.equal((await call("start",{sandboxAcknowledged:true})).status,409);
+  assert.equal((await call("cancel")).status,400);
+  assert.equal((await (await call("cancel",{confirm:true})).json()).cancellationConfirmed,true);assert.equal(cancelCalls,1);
+  assert.equal((await (await call("cancel",{confirm:true})).json()).cancellationConfirmed,true);assert.equal(cancelCalls,1);
+  await assert.rejects(handleDailyRenewalSandbox({env:{...env,PAYPAL_ENVIRONMENT:"live"},path:"/api/renewal-test/check",data:{},origin,paypal}),/Sandbox only/);
+ }finally{db.close();}
 });
