@@ -31,6 +31,7 @@ export async function agentRoute(request,env,{now=Math.floor(Date.now()/1000)}={
  if(typeof env.AGENT_GATEWAY_ORIGIN!=='string'||!/^https:\/\/[a-z0-9.-]+$/.test(env.AGENT_GATEWAY_ORIGIN)||url.origin!==env.AGENT_GATEWAY_ORIGIN)return error('Not found',404);
  if(env.OS_AGENTS_ENABLED!=='true'||!env.COMMAND_DB||env.NETWORK_DB)return error('Agent gateway unavailable',503);
  if(request.headers.has('Origin')||request.headers.has('Cookie')||request.headers.get('Sec-Fetch-Site')==='cross-site')return error('Browser requests not accepted',403);
+ if(request.headers.get('Sec-Fetch-Site')&&request.headers.get('Sec-Fetch-Site')!=='none')return error('Browser requests not accepted',403);
  const recipient=await role(request,env);
  if(!recipient)return error('Agent authentication required',403);
  if(request.method!=='POST'||!['/claim','/start','/finish'].includes(url.pathname))return error('Not found',404);
