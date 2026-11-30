@@ -6,8 +6,10 @@ export async function approvals(request,env,origin){
  const db=env.COMMAND_DB;
  try{
  if(request.method==='GET'){
- const rows=await db.prepare("SELECT r.id,r.revision,r.title,r.scope,r.created_at AS createdAt,d.decision,d.decided_at AS decidedAt FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision ORDER BY r.created_at DESC,r.id,r.revision LIMIT 100").all();
- return reply(200,{approvals:rows.results});
+ // Pending decisions cannot be displaced by completed history. Counts and visible rows share one SQLite statement snapshot.
+ const rows=await db.prepare("SELECT r.id,r.revision,r.title,r.scope,r.created_at AS createdAt,d.decision,d.decided_at AS decidedAt, SUM(CASE WHEN d.decision IS NULL THEN 1 ELSE 0 END) OVER () AS pendingTotal, COUNT(*) OVER () AS total FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision ORDER BY CASE WHEN d.decision IS NULL THEN 0 ELSE 1 END,r.created_at DESC,r.id,r.revision LIMIT 100").all();
+ const first=rows.results[0];
+ return reply(200,{pendingTotal:first?.pendingTotal??0,total:first?.total??0,approvals:rows.results.map(({pendingTotal,total,...row})=>row)});
  }
  if(request.method!=='POST')return reply(405,{error:'Method not allowed'});
  if(request.headers.get('Origin')!==origin||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return reply(403,{error:'Origin or content type not allowed'});

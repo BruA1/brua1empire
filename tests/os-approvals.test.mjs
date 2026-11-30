@@ -38,3 +38,14 @@ test('approval storage requires isolated enabled command database',async t=>{
  assert.equal((await approvals(r,{...env,NETWORK_DB:env.COMMAND_DB},origin)).status,503);
  assert.equal((await approvals(new Request(origin+'/api/approvals',{headers:{'Sec-Fetch-Site':'cross-site'}}),env,origin)).status,403);
 });
+
+test('outstanding approvals cannot be hidden behind completed history and totals are global',async t=>{
+ const {db,env}=storage(t);
+ const insert=db.prepare('INSERT INTO os_approval_requests(id,revision,title,scope,created_at) VALUES(?,?,?,?,?)');
+ const decide=db.prepare('INSERT INTO os_approval_decisions(id,revision,decision,decided_at) VALUES(?,?,?,?)');
+ insert.run('old-pending','v1','Old pending','Review',1);
+ for(let i=0;i<105;i++){const id='recent-'+i;insert.run(id,'v1','Recent','Review',100+i);decide.run(id,'v1','approved',100+i);}
+ const r=await approvals(new Request(origin+'/api/approvals'),env,origin);
+ assert.equal(r.status,200);assert.equal(r.data.pendingTotal,5);assert.equal(r.data.total,110);assert.equal(r.data.approvals.length,100);
+ assert.ok(r.data.approvals.slice(0,5).every(a=>!a.decision));assert.ok(r.data.approvals.some(a=>a.id==='old-pending'));assert.equal(r.data.approvals[0].pendingTotal,undefined);
+});
