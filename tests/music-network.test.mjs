@@ -129,8 +129,8 @@ test("free founding signup: consent, bot check, no charges, sign-in, directory, 
  assert.equal((await call("me",undefined,a.sessionToken)).status,401);
  const login=await (await call("auth/login",{accessKey:a.accessKey},null,{NETWORK_PUBLIC_BETA_ENABLED:"false"})).json();assert.ok(login.sessionToken);
  assert.equal((await call("me",undefined,login.sessionToken)).status,200);
- for(let i=1;i<50;i++)assert.equal((await call("auth/register",{...input,displayName:"Fixture "+i})).status,201);
- const stats=await (await call("beta/config")).json();assert.equal(stats.registered,50);assert.equal(stats.listed,1);assert.equal(stats.spotsRemaining,0);assert.equal(stats.reviewDue,true);
+ for(let i=1;i<100;i++)assert.equal((await call("auth/register",{...input,displayName:"Fixture "+i})).status,201);
+ const stats=await (await call("beta/config")).json();assert.equal(stats.registered,100);assert.equal(stats.listed,1);assert.equal(stats.spotsRemaining,0);assert.equal(stats.reviewDue,true);
  assert.equal((await call("auth/register",input)).status,409);
  assert.equal((await call("me",undefined,login.sessionToken)).status,200);
  db.close();
