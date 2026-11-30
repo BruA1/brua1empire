@@ -72,9 +72,18 @@ def main():
     sub=api("/workers/subdomain")["subdomain"]
     require(re.fullmatch(r"[a-z0-9-]+",sub),"Invalid account hostname")
     names={r["id"] for r in api("/workers/scripts")}
-    require(prod not in names and qa not in names,"Gateway already exists; inspect before retrying; no overwrite")
     qa_origin="https://"+qa+"."+sub+".workers.dev"
     prod_origin="https://"+prod+"."+sub+".workers.dev"
+    # A completed release or a safely disabled QA Worker can be retried.
+    # Never overwrite an enabled or differently configured gateway.
+    for name,db,origin in [(qa,qa_db,qa_origin),(prod,prod_db,prod_origin)]:
+        if name in names:
+            check_bindings(name,db,"false",origin,{})
+            state=api("/workers/scripts/"+name+"/subdomain")
+            require(state.get("enabled") is False and state.get("previews_enabled") is not True,"Existing gateway exposed; inspect before retry")
+    if prod in names:
+        print("PASS: existing isolated disabled production gateway verified; no overwrite")
+        return
     boss,admin=secrets.token_urlsafe(48),secrets.token_urlsafe(48)
     pins={"AGENT_BOSS_SHA256":pin(boss),"AGENT_ADMIN_SHA256":pin(admin)}
     command=str(uuid.uuid4())
