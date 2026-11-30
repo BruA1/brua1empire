@@ -51,7 +51,12 @@ test("member API rejects visitors and expired members, persists private chat and
  assert.equal((await call("chat",tokenA,{channel:"general",body:"Hello from member A"})).status,201);
  assert.equal((await (await call("chat?channel=general",tokenB)).json()).messages[0].body,"Hello from member A");
  const thread=await (await call("threads",tokenA,{channel:"collaborations",title:"Find a guitarist",body:"Original music project https://example.com/track"})).json();
- const detail=await (await call("member-profile?id=a",tokenB)).json();assert.equal(detail.contributions[0].body,"Original music project https://example.com/track");
+ const detail=await (await call("member-profile?id=a",tokenB)).json();assert.equal(detail.contributions[0].body,"Original music project https://example.com/track");assert.equal(detail.contributions[0].channel_id,"collaborations");assert.equal(detail.contributions[0].channel_title,"Collaborations");
+ const own=await (await call("member-profile?id=a",tokenA)).json();assert.deepEqual(own.contributions,detail.contributions);
+ assert.ok((await (await call("threads?channel=collaborations",tokenB)).json()).threads.some(t=>t.id===thread.id));
+ assert.equal((await (await call("threads?channel=feedback",tokenB)).json()).threads.length,0);
+ assert.equal((await call("threads",tokenA,{channel:"general",title:"Invalid destination",body:"Not a forum"})).status,400);
+ assert.equal((await call("threads",tokenA,{channel:"missing",title:"Invalid destination",body:"Not a community"})).status,400);
  assert.ok(thread.id);assert.equal((await call("posts",tokenB,{thread:thread.id,body:"Interested!"})).status,201);
  assert.equal((await (await call("posts?thread="+thread.id,tokenB)).json()).posts.length,2);
  assert.equal((await call("block",tokenB,{memberId:"a"})).status,200);
@@ -61,6 +66,7 @@ test("member API rejects visitors and expired members, persists private chat and
  assert.equal((await call("member-profile?id=a",tokenB)).status,404);
  assert.equal((await call("profile",tokenA,{...mixed,directoryVisible:false})).status,200);
  assert.equal((await call("chat",tokenA,{channel:"general",body:"private"})).status,403);
+ assert.equal((await call("threads",tokenA,{channel:"feedback",title:"Private",body:"Do not publish"})).status,403);
  assert.equal((await call("member-profile?id=a",tokenA)).status,404);
  db.close();
 });
@@ -153,3 +159,5 @@ test("homepage hub connects to existing protected member channels and published 
 test("owner-approved artwork backgrounds cover every public page without overriding original homepage placements",()=>{const art=fs.readFileSync("brua1-artwork.css","utf8"),home=fs.readFileSync("index.html","utf8"),allow=fs.readFileSync(".assetsignore","utf8");for(const p of ["index.html","instrumentals.html","music-network.html","learning-center.html","membership-terms.html"])assert(fs.readFileSync(p,"utf8").includes('href="brua1-artwork.css?v=1"'));for(const sel of [".home-art #community-hub",".home-art #learning-preview",".store-art .storehead",".network-art .network-hero",".learning-art .hub-learning-hero",".terms-art main.section"])assert(art.includes(sel));assert(!/\.home-art\s+(?:\.hero|#brands|#books|#services|#contact|\.feature|\.newsletter|footer)\b/.test(art));for(const id of ["1ZFJ-OcfH7yw_vTvfxqbPLuvHCr6O76uW","158-qbAoC4t4guXADyo5e7aFtfKqsZRUi","1X9IC-NlMxR5A52POJAoY8mp-09tHbzjU","1kLfrPqcRElBct7GginXg_Ut4H7CkdxbM","1SHuO4qkh3ZiP8Zo2W-CHaWICS7x8gcRT","1Wd4yxA9N7ARY3odLL-9rVFcwWG7oGic0","1MNKS30AiHDdm2qVPyQqoR-fblHQTPZHV","1BiIiQZAmxgf-2HbZblgDe5FXZoB2D9wC"])assert(home.includes(id));assert(allow.includes("!brua1-artwork.css"));});
 
 test("founding signup gives clear browser guidance and prevents double submission without relaxing human verification",()=>{const h=fs.readFileSync("music-network.html","utf8"),js=fs.readFileSync("music-network.js","utf8");assert(h.includes("signup-retry-2"));assert(js.includes("if(busy||created)return"));assert(js.includes("action:\"founding_signup\""));assert(js.includes("e.status===403"));assert(js.includes("Security verification was not accepted by the server"));assert(js.includes("window.turnstile.reset(widget)"));assert(js.includes("created=true;challengeToken=\"\""));});
+
+test("profile composer offers community choice, text entry, publishing and recent activity",()=>{const html=fs.readFileSync("music-network.html","utf8"),js=fs.readFileSync("music-network.js","utf8");for(const id of ["profile-post-panel","profile-post-community","profile-post-title","profile-post-body","profile-post-publish","profile-own-activity"])assert.ok(html.includes('id="'+id+'"'));assert.match(html,/<select id="profile-post-community" disabled/);assert.match(html,/<button id="profile-post-publish"[^>]*disabled/);assert.match(js,/channels\.filter\(c=>c\.kind==="forum"\)/);assert.match(js,/await api\("threads",\{channel:channel\.id,title,body\}\)/);assert.match(js,/by\("profile-post-panel"\)\.hidden=!communityJoined/);new Script(js);});
