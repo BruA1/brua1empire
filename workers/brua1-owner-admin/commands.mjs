@@ -3,6 +3,8 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const recipients=new Set(['boss','website_admin']);
 const actions=new Set(['dashboard_review','dashboard_fix','status_report']);
 const columns='id, request_id AS requestId, recipient, action, instructions, status, created_at AS createdAt, updated_at AS updatedAt';
+const readColumns='c.id, c.request_id AS requestId, c.recipient, c.action, c.instructions, c.status, c.created_at AS createdAt, c.updated_at AS updatedAt, r.result AS result, COALESCE(r.attempts,0) AS attempts';
+const readFrom=' FROM os_commands c LEFT JOIN os_agent_runs r ON r.command_id=c.id';
 const response=(r,status)=>({data:r,status});
 const error=(message,status)=>response({error:message},status);
 async function readBody(request){
@@ -22,14 +24,18 @@ export async function commands(request,env,origin,now=Math.floor(Date.now()/1000
  const db=env.COMMAND_DB;
  try{
  if(request.method==='GET'){
+  // Keep queued commands readable during the additive migration; do not invent execution results.
+  const runtime=await db.prepare("SELECT name FROM sqlite_master WHERE type=? AND name=?").bind("table","os_agent_runs").first();
+  const projection=runtime?readColumns:columns;
+  const source=runtime?readFrom:' FROM os_commands';
   if(path==='/api/commands'){
    const raw=url.searchParams.get('limit')??'50';if(!/^[1-9][0-9]?$|^100$/.test(raw)||Number(raw)>50)return error('Invalid limit',400);
-   const rows=await db.prepare('SELECT '+columns+' FROM os_commands ORDER BY created_at DESC,id DESC LIMIT ?').bind(Number(raw)).all();
+   const rows=await db.prepare('SELECT '+projection+source+(runtime?' ORDER BY c.created_at DESC,c.id DESC LIMIT ?':' ORDER BY created_at DESC,id DESC LIMIT ?')).bind(Number(raw)).all();
    return response({commands:rows.results},200);
   }
   const id=path.slice('/api/commands/'.length);
   if(!UUID.test(id))return error('Not found',404);
-  const row=await db.prepare('SELECT '+columns+' FROM os_commands WHERE id=?').bind(id).first();
+  const row=await db.prepare('SELECT '+projection+source+(runtime?' WHERE c.id=?':' WHERE id=?')).bind(id).first();
   return row?response(row,200):error('Not found',404);
  }
  if(request.method!=='POST'||path!=='/api/commands')return error('Method not allowed',405);

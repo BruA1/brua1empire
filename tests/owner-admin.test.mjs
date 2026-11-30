@@ -69,8 +69,10 @@ test('executive hub preserves live membership and labels external feeds accurate
 
 
 const commandSchema=await readFile(new URL('../workers/brua1-owner-admin/commands-schema.sql',import.meta.url),'utf8');
+const agentSchema=await readFile(new URL('../workers/brua1-owner-admin/agent-runtime-schema.sql',import.meta.url),'utf8');
+const {agentRoute}=await import('../workers/brua1-owner-admin/agent-gateway.mjs');
 function commandFixture(t){
- const db=fixture(t);db.exec(commandSchema);
+ const db=fixture(t);db.exec(commandSchema);db.exec(agentSchema);db.exec(agentSchema);
  const binding={prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}}}}};
  return {db,env:{...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'}};
 }
@@ -106,4 +108,77 @@ test('command submission rate is bounded and existing request retries remain ava
  assert.equal((await route(submit(sample()),env,opts)).status,429);
  assert.equal((await route(submit(body),env,opts)).status,202);
  assert.equal(db.prepare('SELECT count(*) AS n FROM os_commands').get().n,10);
+});
+
+const agentHost='https://agent-fixture.invalid';
+const bossToken='a'.repeat(64),adminToken='b'.repeat(64);
+const sha256=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
+async function agentFixture(t){
+ const {db,env}=commandFixture(t);
+ const agents={COMMAND_DB:env.COMMAND_DB,OS_AGENTS_ENABLED:'true',AGENT_GATEWAY_ORIGIN:agentHost,AGENT_BOSS_SHA256:await sha256(bossToken),AGENT_ADMIN_SHA256:await sha256(adminToken)};
+ const call=(path,data={},token=bossToken,now=1000,override={},headers={})=>agentRoute(new Request(agentHost+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...headers},body:JSON.stringify(data)}),{...agents,...override},{now});
+ const enqueue=async recipient=>(await (await route(submit({...sample(),recipient}),env,opts)).json()).id;
+ return {db,env,agents,call,enqueue};
+}
+test('agent gateway fails closed on missing credentials, duplicate identities, disabled service, browser and member binding',async t=>{
+ const {call,enqueue,agents,db}=await agentFixture(t);await enqueue('boss');
+ for(const [token,over,headers,expected] of [
+  ['x'.repeat(64),{}, {},403],[bossToken,{AGENT_ADMIN_SHA256:agents.AGENT_BOSS_SHA256},{},403],
+  [bossToken,{OS_AGENTS_ENABLED:'false'},{},503],[bossToken,{NETWORK_DB:{}},{},503],
+  [bossToken,{},{Origin:agentHost},403],[bossToken,{},{Cookie:'x=1'},403],[bossToken,{},{'Sec-Fetch-Site':'same-origin'},403]
+ ])assert.equal((await call('/claim',{},token,1000,over,headers)).status,expected);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_agent_runs').get().n,0);
+});
+test('role isolation, concurrent claims, lease proof, start/finish retry and owner result readback',async t=>{
+ const {call,enqueue,env,db}=await agentFixture(t);
+ const bossId=await enqueue('boss'),adminId=await enqueue('website_admin');
+ await enqueue('boss');
+ const both=await Promise.all([call('/claim'),call('/claim')]);const got=await Promise.all(both.map(r=>r.json()));
+ assert.equal(got.filter(x=>x.command).length,1);const c=got.find(x=>x.command).command;assert.equal(c.recipient,'boss');assert.equal(c.attempts,1);
+ const a=(await (await call('/claim',{},adminToken)).json()).command;assert.equal(a.id,adminId);
+ const lease={id:c.id,leaseToken:c.leaseToken};
+ assert.equal((await call('/start',lease,adminToken)).status,409);
+ assert.equal((await call('/start',{...lease,leaseToken:'0'.repeat(64)})).status,409);
+ assert.equal((await call('/finish',{...lease,status:'completed',result:'Review done'})).status,409);
+ assert.equal((await call('/start',lease)).status,200);assert.equal((await call('/start',lease)).status,200);
+ assert.equal((await call('/finish',{...lease,status:'completed',result:'password: dummysecret'})).status,400);
+ const done={...lease,status:'completed',result:'Review done'};
+ assert.equal((await call('/finish',done)).status,200);assert.equal((await call('/finish',done)).status,200);
+ assert.equal((await call('/finish',{...done,result:'Changed'})).status,409);
+ const read=await (await route(req('/api/commands/'+c.id),env,opts)).json();
+ assert.equal(read.result,'Review done');assert.equal(read.status,'completed');assert.equal(read.attempts,1);assert.ok(!JSON.stringify(read).includes(c.leaseToken));
+ assert.deepEqual(db.prepare('SELECT status FROM os_command_events WHERE command_id=? ORDER BY event_id').all(c.id).map(x=>x.status),['queued','claimed','in_progress','completed']);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_agent_runs WHERE recipient=?').get('boss').n,1);
+});
+test('expired unstarted leases retry at most three times; expired started work is blocked rather than repeated',async t=>{
+ const {call,enqueue,db}=await agentFixture(t);
+ const id=await enqueue('boss');
+ const one=(await (await call('/claim',{},bossToken,1000)).json()).command;assert.equal(one.id,id);
+ const two=(await (await call('/claim',{},bossToken,1900)).json()).command;assert.equal(two.attempts,2);
+ assert.equal((await call('/start',{id,leaseToken:one.leaseToken},bossToken,1900)).status,409);
+ const three=(await (await call('/claim',{},bossToken,2800)).json()).command;assert.equal(three.attempts,3);
+ assert.equal((await (await call('/claim',{},bossToken,3700)).json()).command,null);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(id).status,'failed');
+ const second=await enqueue('boss');const c=(await (await call('/claim',{},bossToken,4000)).json()).command;assert.equal(c.id,second);
+ assert.equal((await call('/start',{id:second,leaseToken:c.leaseToken},bossToken,4001)).status,200);
+ assert.equal((await (await call('/claim',{},bossToken,4900)).json()).command,null);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(second).status,'blocked');
+ assert.equal((await call('/finish',{id:second,leaseToken:c.leaseToken,status:'completed',result:'Late result'},bossToken,4900)).status,409);
+});
+
+test('existing owner commands stay readable before runtime migration; gateway fails closed until installed',async t=>{
+ const db=fixture(t);db.exec(commandSchema);
+ const binding={prepare(sql){const s=db.prepare(sql);const wrap=(args=[])=>({bind:(...a)=>wrap(a),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)});return wrap();}};
+ const env={...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'};
+ const created=await (await route(submit(sample()),env,opts)).json();assert.equal(created.status,'queued');
+ const before=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(before.status,'queued');assert.equal(before.result,undefined);
+ const list=await (await route(req('/api/commands'),env,opts)).json();assert.equal(list.commands.length,1);
+ const agentEnv={COMMAND_DB:binding,OS_AGENTS_ENABLED:'true',AGENT_GATEWAY_ORIGIN:agentHost,AGENT_BOSS_SHA256:await sha256(bossToken),AGENT_ADMIN_SHA256:await sha256(adminToken)};
+ const claim=()=>agentRoute(new Request(agentHost+'/claim',{method:'POST',headers:{Authorization:'Bearer '+bossToken,'Content-Type':'application/json'},body:'{}'}),agentEnv);
+ assert.equal((await claim()).status,503);
+ db.exec(agentSchema);db.exec(agentSchema);
+ const after=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(after.status,'queued');assert.equal(after.result,null);assert.equal(after.attempts,0);
+ assert.equal((await (await claim()).json()).command.id,created.id);
 });
