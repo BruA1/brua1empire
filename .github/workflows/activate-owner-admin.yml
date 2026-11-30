@@ -42,6 +42,8 @@ jobs:
         run: node --test tests/owner-admin.test.mjs
       - name: Test approval policy
         run: python3 scripts/os-boss-review.py --self-test
+      - name: Validate isolated gateway release script
+        run: python3 -m py_compile workers/brua1-owner-admin/activate-agent-gateway.py
   release-authorization:
     needs: verify
     if: needs.verify.outputs.protected_backend == 'true'
