@@ -107,3 +107,20 @@ test('command submission rate is bounded and existing request retries remain ava
  assert.equal((await route(submit(body),env,opts)).status,202);
  assert.equal(db.prepare('SELECT count(*) AS n FROM os_commands').get().n,10);
 });
+
+import './os-approvals.test.mjs';
+test('approval route is owner-authenticated and records a real exact-revision decision',async t=>{
+ const db=fixture(t);db.exec(await readFile(new URL('../workers/brua1-owner-admin/approval-schema.sql',import.meta.url),'utf8'));
+ const binding={prepare(sql){const s=db.prepare(sql);const wrap=(args=[])=>({bind:(...a)=>wrap(a),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)});return wrap();}};
+ const env={...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'};
+ const body={id:'paypal',revision:'v1',decision:'approved'};
+ const post=(jwt=valid,origin='https://admin.brua1.com')=>new Request('https://admin.brua1.com/api/approvals',{method:'POST',headers:{'Cf-Access-Jwt-Assertion':jwt,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await route(post(''),env,opts)).status,403);
+ assert.equal((await route(post(valid,'https://evil.example'),env,opts)).status,403);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_approval_decisions').get().n,0);
+ assert.equal((await route(req('/api/approvals',''),env,opts)).status,403);
+ assert.equal((await route(post(),env,opts)).status,200);
+ const result=await (await route(req('/api/approvals'),env,opts)).json();
+ assert.equal(result.approvals.find(a=>a.id==='paypal').decision,'approved');
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_approval_decisions').get().n,1);
+});
