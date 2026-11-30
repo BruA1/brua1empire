@@ -51,7 +51,11 @@ jobs:
             if [ "$attempt" = 8 ]; then exit 1; fi
             sleep 4
           done
-          curl --fail --silent --show-error --max-time 15 -H 'Origin: https://brua1.com' "$BASE/api/network/beta/config" | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x["limit"]==100 and 0<=x["registered"]<=100 and x["spotsRemaining"]==100-x["registered"] and x["reviewAt"]==25 and x["siteKey"];print("VERIFIED: registration config, founder count",x["registered"],"spots remaining",x["spotsRemaining"])'
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if curl --fail --silent --show-error --max-time 15 -H 'Cache-Control: no-cache' -H 'Origin: https://brua1.com' "$BASE/api/network/beta/config?release=100-$attempt" | python3 -c 'import json,sys;x=json.load(sys.stdin);print("CAPACITY READBACK", {k:x.get(k) for k in ("limit","registered","spotsRemaining","reviewAt","listed")});assert x["limit"]==100 and 0<=x["registered"]<=100 and x["spotsRemaining"]==100-x["registered"] and x["reviewAt"]==25 and x["siteKey"]'; then break; fi
+            if [ "$attempt" = 8 ]; then exit 1; fi
+            sleep 4
+          done
           status="$(curl --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' -H 'Origin: https://brua1.com' "$BASE/api/network/billing/config")"
           test "$status" = 503
           echo 'VERIFIED: payment enrollment remains closed. No real account created. Owner browser challenge test still required.'

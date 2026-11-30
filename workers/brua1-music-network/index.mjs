@@ -89,12 +89,20 @@ export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}
  const who=await member(request,db,now);if(!who)return response(401,{error:"Active membership required"});
  const get=request.method==="GET",post=request.method==="POST";
  if(p==="/api/network/me"&&get){const sub=await first(db,"SELECT status,provider_subscription_id FROM network_memberships WHERE member_id=?",who.id);return response(200,{member:who,freeBeta:sub?.status==="TRIAL"&&!sub.provider_subscription_id});}
+ if(["/api/network/channels","/api/network/chat","/api/network/threads","/api/network/posts"].includes(p)){const participant=await first(db,"SELECT directory_visible FROM network_profiles WHERE member_id=?",who.id);if(participant?.directory_visible!==1)return response(403,{error:"Opt into the community directory to participate"});}
  if(p==="/api/network/channels"&&get)return response(200,{channels:await all(db,"SELECT id,title,kind FROM network_channels WHERE enabled=1 ORDER BY title")});
  if(p==="/api/network/directory"&&get){
   const q=bounded(url.searchParams.get("q")||"",100).toLowerCase(),role=url.searchParams.get("role")||"";
   if(role&&!ROLES.has(role))throw Error("Invalid role");
-  const rows=await all(db,"SELECT p.member_id,p.display_name,p.bio,p.location,p.genres,p.instruments,p.portfolio_url,p.available,(SELECT group_concat(role) FROM ("+roleUnion+") WHERE member_id=m.id) AS roles FROM network_profiles p JOIN network_members m ON m.id=p.member_id JOIN network_memberships sub ON sub.member_id=m.id WHERE p.directory_visible=1 AND EXISTS(SELECT 1 FROM ("+roleUnion+") rr WHERE rr.member_id=m.id) AND "+active+visibility+" AND (?='' OR EXISTS(SELECT 1 FROM ("+roleUnion+") r WHERE r.member_id=m.id AND r.role=?)) AND (?='' OR instr(lower(p.display_name||' '||p.bio||' '||p.location||' '||p.genres||' '||p.instruments||' '||COALESCE((SELECT group_concat(replace(role,'_',' '),' ') FROM ("+roleUnion+") WHERE member_id=m.id),'')),?)>0) ORDER BY p.display_name LIMIT 50",now,who.id,who.id,role,role,q,q);
+  const rows=await all(db,"SELECT p.member_id,p.display_name,p.bio,p.location,p.genres,p.instruments,p.portfolio_url,p.available,(SELECT group_concat(role) FROM ("+roleUnion+") WHERE member_id=m.id) AS roles FROM network_profiles p JOIN network_members m ON m.id=p.member_id JOIN network_memberships sub ON sub.member_id=m.id WHERE p.directory_visible=1 AND "+active+visibility+" AND (?='' OR EXISTS(SELECT 1 FROM ("+roleUnion+") r WHERE r.member_id=m.id AND r.role=?)) AND (?='' OR instr(lower(p.display_name||' '||p.bio||' '||p.location||' '||p.genres||' '||p.instruments||' '||COALESCE((SELECT group_concat(replace(role,'_',' '),' ') FROM ("+roleUnion+") WHERE member_id=m.id),'')),?)>0) ORDER BY p.display_name,m.id LIMIT 100",now,who.id,who.id,role,role,q,q);
   return response(200,{profiles:rows});
+ }
+ if(p==="/api/network/member-profile"&&get){
+  const id=url.searchParams.get("id");if(!idRE.test(id||""))return response(404,{error:"Profile unavailable"});
+  const profile=await first(db,"SELECT p.member_id,p.display_name,p.bio,p.location,p.genres,p.instruments,p.portfolio_url,p.available,(SELECT group_concat(role) FROM ("+roleUnion+") WHERE member_id=m.id) AS roles FROM network_profiles p JOIN network_members m ON m.id=p.member_id JOIN network_memberships sub ON sub.member_id=m.id WHERE m.id=? AND p.directory_visible=1 AND "+active+visibility,id,now,who.id,who.id);
+  if(!profile)return response(404,{error:"Profile unavailable"});
+  const contributions=await all(db,"SELECT p.id,p.body,p.created_at,t.title,t.channel_id FROM network_posts p JOIN network_threads t ON t.id=p.thread_id JOIN network_channels c ON c.id=t.channel_id JOIN network_members m ON m.id=t.author_id JOIN network_memberships sub ON sub.member_id=m.id JOIN network_profiles author ON author.member_id=m.id WHERE p.author_id=? AND p.hidden=0 AND t.hidden=0 AND c.enabled=1 AND author.directory_visible=1 AND EXISTS(SELECT 1 FROM network_profiles opt WHERE opt.member_id=p.author_id AND opt.directory_visible=1) AND "+active+visibility+" ORDER BY p.created_at DESC,p.id DESC LIMIT 20",id,now,who.id,who.id);
+  return response(200,{profile,contributions});
  }
  if(p==="/api/network/profile"&&get){
   const profile=await first(db,"SELECT display_name,bio,location,genres,instruments,portfolio_url,available,directory_visible FROM network_profiles WHERE member_id=?",who.id);
@@ -110,17 +118,17 @@ export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}
  }
  if(p==="/api/network/chat"&&get){
   const id=url.searchParams.get("channel");await channel(db,id,"chat");
-  const messages=await all(db,"SELECT c.id,c.author_id,m.display_name,c.body,c.created_at FROM network_chat_messages c JOIN network_members m ON m.id=c.author_id WHERE c.channel_id=? AND c.hidden=0 AND m.status='ACTIVE'"+visibility+" ORDER BY c.created_at DESC,c.id DESC LIMIT 50",id,who.id,who.id);
+  const messages=await all(db,"SELECT c.id,c.author_id,m.display_name,c.body,c.created_at FROM network_chat_messages c JOIN network_members m ON m.id=c.author_id WHERE c.channel_id=? AND c.hidden=0 AND m.status='ACTIVE' AND EXISTS(SELECT 1 FROM network_profiles opt WHERE opt.member_id=m.id AND opt.directory_visible=1)"+visibility+" ORDER BY c.created_at DESC,c.id DESC LIMIT 50",id,who.id,who.id);
   return response(200,{messages:messages.reverse()});
  }
  if(p==="/api/network/chat"&&post){
   const x=await json(request),body=bounded(x.body,2000,true);await channel(db,x.channel,"chat");
-  const id=crypto.randomUUID();const result=await stmt(db,"INSERT INTO network_chat_messages(id,channel_id,author_id,body,created_at) SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_chat_messages WHERE author_id=? AND created_at>?)<10 AND EXISTS(SELECT 1 FROM network_members m JOIN network_memberships sub ON sub.member_id=m.id WHERE m.id=? AND "+active+")",id,x.channel,who.id,body,now,who.id,now-60,who.id,now).run();
+  const id=crypto.randomUUID();const result=await stmt(db,"INSERT INTO network_chat_messages(id,channel_id,author_id,body,created_at) SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_chat_messages WHERE author_id=? AND created_at>?)<10 AND EXISTS(SELECT 1 FROM network_members m JOIN network_memberships sub ON sub.member_id=m.id WHERE m.id=? AND "+active+" AND EXISTS(SELECT 1 FROM network_profiles opt WHERE opt.member_id=m.id AND opt.directory_visible=1))",id,x.channel,who.id,body,now,who.id,now-60,who.id,now).run();
   if(result.meta?.changes!==1)return response(429,{error:"Posting temporarily limited"});return response(201,{id});
  }
  if(p==="/api/network/threads"&&get){
   const id=url.searchParams.get("channel");await channel(db,id,"forum");
-  return response(200,{threads:await all(db,"SELECT t.id,t.title,t.author_id,m.display_name,t.created_at FROM network_threads t JOIN network_members m ON m.id=t.author_id WHERE t.channel_id=? AND t.hidden=0 AND m.status='ACTIVE'"+visibility+" ORDER BY t.created_at DESC LIMIT 50",id,who.id,who.id)});
+  return response(200,{threads:await all(db,"SELECT t.id,t.title,t.author_id,m.display_name,t.created_at FROM network_threads t JOIN network_members m ON m.id=t.author_id WHERE t.channel_id=? AND t.hidden=0 AND m.status='ACTIVE' AND EXISTS(SELECT 1 FROM network_profiles opt WHERE opt.member_id=m.id AND opt.directory_visible=1)"+visibility+" ORDER BY t.created_at DESC LIMIT 50",id,who.id,who.id)});
  }
  if(p==="/api/network/threads"&&post){
   const x=await json(request),title=bounded(x.title,140,true),body=bounded(x.body,4000,true);await channel(db,x.channel,"forum");
@@ -129,8 +137,8 @@ export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}
  }
  if(p==="/api/network/posts"&&(get||post)){
   const x=post?await json(request):{thread:url.searchParams.get("thread")};if(!idRE.test(x.thread||""))throw Error("Invalid thread");
-  const thread=await first(db,"SELECT t.id FROM network_threads t JOIN network_channels c ON c.id=t.channel_id JOIN network_members m ON m.id=t.author_id WHERE t.id=? AND t.hidden=0 AND c.enabled=1 AND m.status='ACTIVE'"+visibility,x.thread,who.id,who.id);if(!thread)return response(404,{error:"Thread unavailable"});
-  if(get)return response(200,{posts:await all(db,"SELECT p.id,p.author_id,m.display_name,p.body,p.created_at FROM network_posts p JOIN network_members m ON m.id=p.author_id WHERE p.thread_id=? AND p.hidden=0 AND m.status='ACTIVE'"+visibility+" ORDER BY p.created_at LIMIT 100",x.thread,who.id,who.id)});
+  const thread=await first(db,"SELECT t.id FROM network_threads t JOIN network_channels c ON c.id=t.channel_id JOIN network_members m ON m.id=t.author_id WHERE t.id=? AND t.hidden=0 AND c.enabled=1 AND m.status='ACTIVE' AND EXISTS(SELECT 1 FROM network_profiles opt WHERE opt.member_id=m.id AND opt.directory_visible=1)"+visibility,x.thread,who.id,who.id);if(!thread)return response(404,{error:"Thread unavailable"});
+  if(get)return response(200,{posts:await all(db,"SELECT p.id,p.author_id,m.display_name,p.body,p.created_at FROM network_posts p JOIN network_members m ON m.id=p.author_id WHERE p.thread_id=? AND p.hidden=0 AND m.status='ACTIVE' AND EXISTS(SELECT 1 FROM network_profiles opt WHERE opt.member_id=m.id AND opt.directory_visible=1)"+visibility+" ORDER BY p.created_at LIMIT 100",x.thread,who.id,who.id)});
   const body=bounded(x.body,4000,true),id=crypto.randomUUID();
   const result=await stmt(db,"INSERT INTO network_posts(id,thread_id,author_id,body,created_at) SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_posts WHERE author_id=? AND created_at>?)<10",id,x.thread,who.id,body,now,who.id,now-60).run();if(result.meta?.changes!==1)return response(429,{error:"Posting temporarily limited"});return response(201,{id});
  }

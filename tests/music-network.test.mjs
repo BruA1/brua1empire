@@ -44,15 +44,24 @@ test("member API rejects visitors and expired members, persists private chat and
  assert.equal((await call("profile",tokenA,{...mixed,directoryVisible:false})).status,200);
  assert.equal((await (await call("directory?role=carpenter",tokenB)).json()).profiles.length,0);
  assert.equal((await call("profile",tokenA,mixed)).status,200);
+ assert.equal((await call("channels",tokenB)).status,403);
+ assert.equal((await call("chat?channel=general",tokenB)).status,403);
+ assert.equal((await call("profile",tokenB,{displayName:"Member B",roles:[],available:false,directoryVisible:true})).status,200);
+ assert.equal((await call("member-profile?id=a",tokenB)).status,200);
  assert.equal((await call("chat",tokenA,{channel:"general",body:"Hello from member A"})).status,201);
  assert.equal((await (await call("chat?channel=general",tokenB)).json()).messages[0].body,"Hello from member A");
- const thread=await (await call("threads",tokenA,{channel:"collaborations",title:"Find a guitarist",body:"Original music project"})).json();
+ const thread=await (await call("threads",tokenA,{channel:"collaborations",title:"Find a guitarist",body:"Original music project https://example.com/track"})).json();
+ const detail=await (await call("member-profile?id=a",tokenB)).json();assert.equal(detail.contributions[0].body,"Original music project https://example.com/track");
  assert.ok(thread.id);assert.equal((await call("posts",tokenB,{thread:thread.id,body:"Interested!"})).status,201);
  assert.equal((await (await call("posts?thread="+thread.id,tokenB)).json()).posts.length,2);
  assert.equal((await call("block",tokenB,{memberId:"a"})).status,200);
  assert.equal((await (await call("chat?channel=general",tokenB)).json()).messages.length,0);
- assert.equal((await (await call("directory",tokenB)).json()).profiles.length,0);
+ assert.equal((await (await call("directory",tokenB)).json()).profiles.some(p=>p.member_id==="a"),false);
  assert.equal((await call("posts?thread="+thread.id,tokenB)).status,404);
+ assert.equal((await call("member-profile?id=a",tokenB)).status,404);
+ assert.equal((await call("profile",tokenA,{...mixed,directoryVisible:false})).status,200);
+ assert.equal((await call("chat",tokenA,{channel:"general",body:"private"})).status,403);
+ assert.equal((await call("member-profile?id=a",tokenA)).status,404);
  db.close();
 });
 
@@ -101,6 +110,7 @@ test("full subscription route flow: invitation, unpaid denial, provider approval
  assert.equal((await call("billing/begin",token,{cycle:"monthly",acceptedTerms:true,termsVersion:"TEST-ONLY"})).status,200);assert.equal(created,1);
  phase="ACTIVE";const paid=await (await call("billing/refresh",token,{})).json();assert.equal(paid.status,"ACTIVE");
  assert.equal((await call("me",token)).status,200);
+ assert.equal((await call("profile",token,{displayName:"Pilot",roles:["producer"],available:false,directoryVisible:true})).status,200);
  assert.equal((await call("chat",token,{channel:"general",body:"Verified test member"})).status,201);
  assert.equal((await (await call("chat?channel=general",token)).json()).messages[0].body,"Verified test member");
  const stopped=await (await call("billing/cancel",token,{confirm:true})).json();assert.equal(stopped.cancellationConfirmed,true);assert.equal(stopped.accessUntil,paid.accessUntil);assert.equal((await call("me",token)).status,200);
