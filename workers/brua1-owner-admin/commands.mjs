@@ -25,7 +25,7 @@ export async function commands(request,env,origin,now=Math.floor(Date.now()/1000
  try{
  if(request.method==='GET'){
   // Keep queued commands readable during the additive migration; do not invent execution results.
-  const runtime=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='os_agent_runs'").first();
+  const runtime=await db.prepare("SELECT name FROM sqlite_master WHERE type=? AND name=?").bind("table","os_agent_runs").first();
   const projection=runtime?readColumns:columns;
   const source=runtime?readFrom:' FROM os_commands';
   if(path==='/api/commands'){
