@@ -7,3 +7,5 @@
 #signin-status,#account-status{min-height:1.5em;color:var(--gold);font-weight:600}#member-welcome,#beta-registration,#beta-key-panel{scroll-margin-top:120px}#member-welcome:focus{outline:none}#new-member-link{color:var(--gold)}
 
 #live-community,#profile-fields{scroll-margin-top:130px}#live-community:focus{outline:none}@media(max-width:780px){#live-community,#profile-fields,#member-welcome,#member-account{scroll-margin-top:200px}}
+
+.profile-post-panel{border-top:1px solid var(--line);margin-top:26px;padding-top:22px;scroll-margin-top:130px}.profile-post-panel .filters{margin:12px 0}.profile-post-panel textarea{min-height:120px;resize:vertical}.profile-post-panel .message,#member-profile-content .message{overflow-wrap:anywhere}.profile-post-panel .message p,#member-profile-content .message p{white-space:pre-wrap}.profile-post-panel small,#member-profile-content small{color:var(--muted);display:block}.profile-post-panel label{display:block}.profile-post-panel button{max-width:100%}.network textarea:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
