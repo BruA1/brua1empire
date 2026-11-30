@@ -165,7 +165,7 @@ test('Central Brain feed is authenticated, read-only, bounded, and fails closed'
  let calls=0,broken=false;
  const brain={tokenProvider:async(raw)=>{assert.equal(raw,'fixture-credential');return 'fixture-token'},fetcher:async(url,o)=>{
  calls++;const u=new URL(url);assert.equal(u.origin,'https://sheets.googleapis.com');assert.equal(u.pathname,'/v4/spreadsheets/'+id+'/values:batchGet');assert.equal(o.method,'GET');assert.equal(o.headers.Authorization,'Bearer fixture-token');assert.equal(o.redirect,'error');assert.equal(u.searchParams.getAll('ranges').length,6);
- const ranges=u.searchParams.getAll('ranges');return Response.json({valueRanges:tabs.map(([tab,headers],i)=>({range:ranges[i],values:[...(i===3?[[],[],[]]:[]),broken&&i===0?['changed']:headers,['fixture-row','fixture-bot','high','private-instructions','OPEN','YES','tomorrow','today','private-link','private-notes']]}))});
+ const ranges=u.searchParams.getAll('ranges');return Response.json({valueRanges:tabs.map(([tab,headers],i)=>({range:ranges[i],values:[...(i===3?[[],[],[]]:[]),broken&&i===0?['changed']:headers,['fixture-row','fixture-bot','high','private-instructions','OPEN','YES','tomorrow','today','private-link',i===0?'private-notes':'updated']]}))});
  }};
  const opt={...opts,brain};
  assert.equal((await route(req('/api/central-brain',''),env,opt)).status,403);
