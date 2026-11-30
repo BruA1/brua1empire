@@ -1,6 +1,6 @@
 // Free founding cohort. No PayPal, email, card collection or automatic conversion.
 export const BETA_TERMS="BRUA1-FOUNDING-BETA-V1";
-export const BETA_LIMIT=50;
+export const BETA_LIMIT=100;
 export const BETA_REVIEW=25;
 const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
 const hash=async x=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x))));

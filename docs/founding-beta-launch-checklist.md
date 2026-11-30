@@ -1,5 +1,5 @@
 # BruA1 free founding beta — owner-authorized launch checklist
-The owner approved a free test launch for friends. First 50 accounts free, review at 25. No charges, credit cards or automatic paid conversion. Do not enable the paid subscription or beat checkout flags.
+The owner approved a free test launch for friends. CEO revised founding cohort to 100 accounts free; moderation review at 25, 50 and 100. Do not consider paid memberships until at least 100 genuine members, with separate CEO approval and compliance review. No charges, credit cards or automatic paid conversion. Do not enable the paid subscription or beat checkout flags.
 
 ## Before enabling public signups
 1. Confirm the main-branch Music Network locked deployment and static storefront deployment pass. Verify the Worker health endpoint: databaseReady true, locked true, memberApiEnabled false, publicBetaEnabled false, billingEnabled false.
@@ -9,4 +9,4 @@ The owner approved a free test launch for friends. First 50 accounts free, revie
 5. Before allowing real accounts, address the current locked bootstrap's intentional refusal to operate on nonempty databases: use separately reviewed additive migrations and backups. Do not run a destructive reset or reopen/overwrite deployment flags automatically.
 6. After operational gates are met, set NETWORK_MEMBER_API_ENABLED=true and NETWORK_PUBLIC_BETA_ENABLED=true and NETWORK_BETA_MODERATION_READY=true in the community Worker settings only. Keep NETWORK_BILLING_ENABLED=false and all commerce gates false. Leave invitation enrollment disabled unless deliberately authorized. The owner may close new signup independently by setting NETWORK_PUBLIC_BETA_ENABLED=false while preserving sign-in and community access.
 7. First real browser acceptance test: open https://brua1.com/music-network.html, verify real Turnstile, create one consenting founder account, save the key, opt into a profile, post in General chat, sign out and sign back in. Confirm the registered/listed counts and billing remains disabled. Test reporting and blocking with a second consenting founder. If a test fails, close new registration and fix before sharing publicly. Never count fake fixtures as members.
-8. Share the public page only once the browser acceptance test succeeds. Review at 25 real registered accounts and again at 50; no automatic monetization.
+8. Share the public page only once the browser acceptance test succeeds. Review at 25 real registered accounts and again at 50 and 100; no automatic monetization or automatic paid conversion.
