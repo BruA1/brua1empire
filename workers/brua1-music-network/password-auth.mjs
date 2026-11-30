@@ -19,6 +19,7 @@ export async function emailChallenge(db,env,input,now,ip,memberId=null){
  if(!email||!["signup","upgrade","reset"].includes(purpose)||((purpose==="upgrade")!==!!memberId))return reject(400,"Invalid email or request");
  if(!passwordReady(env))return reject(503,"Email verification is unavailable");
  const id=crypto.randomUUID(),code=random(),ipHash=hash(ip||"unknown");
+ await stmt(db,"DELETE FROM network_email_challenges WHERE created_at<?",now-86400).run();
  // Bound all send attempts, including failed deliveries. Do not reveal whether an email has an account.
  const result=await stmt(db,"INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_email_challenges WHERE email=? AND created_at>?)<3 AND (SELECT COUNT(*) FROM network_email_challenges WHERE ip_hash=? AND created_at>?)<8 AND (SELECT COUNT(*) FROM network_email_challenges WHERE created_at>?)<100",id,email,purpose,memberId,hash(code),ipHash,now,now+900,email,now-3600,ipHash,now-3600,now-86400).run();
  if(result.meta?.changes!==1)return reject(429,"Too many requests; try later");
@@ -57,6 +58,7 @@ export async function passwordLogin(db,input,now,ip){
  const email=emailOf(input.email);
  if(!email||!validPassword(input.password))return reject(401,"Invalid email or password");
  const ipHash=hash(ip||"unknown");
+ await stmt(db,"DELETE FROM network_password_attempts WHERE created_at<?",now-86400).run();
  const limit=await stmt(db,"INSERT INTO network_password_attempts(id,email,ip_hash,created_at) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM network_password_attempts WHERE email=? AND created_at>?)<8 AND (SELECT COUNT(*) FROM network_password_attempts WHERE ip_hash=? AND created_at>?)<30",crypto.randomUUID(),email,ipHash,now,email,now-900,ipHash,now-900).run();
  if(limit.meta?.changes!==1)return reject(429,"Too many attempts; try later");
  const row=await first(db,"SELECT a.member_id,a.password_hash,a.salt FROM network_password_accounts a JOIN network_members m ON m.id=a.member_id WHERE a.email=? AND m.status='ACTIVE'",email);
@@ -84,7 +86,8 @@ export async function changePassword(db,input,now,memberId=null){
   stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE id=? AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,proof.id,id,digest),
   stmt(db,"UPDATE network_login_keys SET revoked_at=COALESCE(revoked_at,?) WHERE member_id=? AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,id,id,digest),
   stmt(db,"UPDATE network_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE member_id=? AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,id,id,digest),
-  stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,member_id,? FROM network_password_accounts WHERE member_id=? AND password_hash=?",sessionHash,expiresAt,id,digest)];
+  stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,member_id,? FROM network_password_accounts WHERE member_id=? AND password_hash=?",sessionHash,expiresAt,id,digest),
+  stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE email=? AND used_at IS NULL AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,email,id,digest)];
  const results=await db.batch(statements);
  if(results[0]?.meta?.changes!==1)return reject(409,"Account already upgraded or verification unavailable");
  if(results[1]?.meta?.changes!==1||results[4]?.meta?.changes!==1)throw Error("Password change incomplete");
