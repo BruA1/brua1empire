@@ -151,3 +151,31 @@ test('dashboard approval queue moves confirmed decisions to history and keeps un
  rows=Array.from({length:100},(_,i)=>({id:'fixture'+i,revision:'v1',decision:'approved'}));await get('approval-refresh').onclick();assert.match(get('approval-notice').textContent,/older requests may exist/);
  fail=true;await get('approval-refresh').onclick();assert.match(get('approval-notice').textContent,/unavailable/);
 });
+
+test('Central Brain feed is authenticated, read-only, bounded, and fails closed',async()=>{
+ const tabs=[
+ ['Bot Dispatch Center',['Task ID','Assigned Bot','Priority','Command / Instructions','Status','Approval Required','Due (Central)','Last Checked (Central)','Result / Output Link','Notes']],
+ ['QA Review Log',['Content ID','Review date','Issues identified','Severity','Recommended corrections','Review outcome','Resolution status']],
+ ['Approval Queue & Error Log',['Date','Owner/Agent','Type','Source Content ID','Item / Equipment','Lesson Context','Suggested Product Category','Status','Assigned To','Approved Link','Resolution / Notes']],
+ ['Bot Accountability Dashboard',['Section','Protocol / Rule','Owner / Evidence','Status / Notes']],
+ ['COO Publishing Approvals',['Content ID','Version / Asset','QA Outcome','COO Decision','Decision Date (Chicago)','Authorized By','Publishing Status','Platform Confirmation URL','Conditions / Notes','Source QA Row']],
+ ['Boss–Admin Development Bridge',['Message ID','Created (CT)','Sender','Recipient','Priority','Directive / message','Status','Response / evidence','GitHub reference','Updated (CT)']]
+ ];
+ const id='fixture-sheet-id-1234567890123',env={...envBase,OS_BRAIN_ENABLED:'true',OS_BRAIN_SHEET_ID:id,OS_BRAIN_SERVICE_ACCOUNT:'fixture-credential'};
+ let calls=0,broken=false;
+ const brain={tokenProvider:async(raw)=>{assert.equal(raw,'fixture-credential');return 'fixture-token'},fetcher:async(url,o)=>{
+ calls++;const u=new URL(url);assert.equal(u.origin,'https://sheets.googleapis.com');assert.equal(u.pathname,'/v4/spreadsheets/'+id+'/values:batchGet');assert.equal(o.method,'GET');assert.equal(o.headers.Authorization,'Bearer fixture-token');assert.equal(o.redirect,'error');assert.equal(u.searchParams.getAll('ranges').length,6);
+ const ranges=u.searchParams.getAll('ranges');return Response.json({valueRanges:tabs.map(([tab,headers],i)=>({range:ranges[i],values:[...(i===3?[[],[],[]]:[]),broken&&i===0?['changed']:headers,['fixture-row','fixture-bot','high','private-instructions','OPEN','YES','tomorrow','today','private-link',i===0?'private-notes':'updated']]}))});
+ }};
+ const opt={...opts,brain};
+ assert.equal((await route(req('/api/central-brain',''),env,opt)).status,403);
+ assert.equal((await route(req('/api/central-brain',valid,'POST'),env,opt)).status,405);
+ assert.equal((await route(req('/api/central-brain?sheet=other'),env,opt)).status,403);
+ assert.equal((await route(req('/api/central-brain',valid,'GET','https://admin.brua1.com',{'Sec-Fetch-Site':'cross-site'}),env,opt)).status,403);
+ assert.equal((await route(req('/api/central-brain'),{...env,OS_BRAIN_ENABLED:'false'},opt)).status,503);
+ assert.equal(calls,0);
+ const response=await route(req('/api/central-brain'),env,opt);assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/);
+ const data=await response.json();assert.equal(data.sources.length,6);assert.equal(data.sources[0].observed,1);assert.equal(data.sources[0].statusCounts.OPEN,1);assert.equal(data.sources[3].rows[0].row,5);
+ const serialized=JSON.stringify(data);for(const secret of ['fixture-token','fixture-credential','private-notes'])assert.ok(!serialized.includes(secret));
+ broken=true;assert.equal((await route(req('/api/central-brain'),env,opt)).status,503);
+});
