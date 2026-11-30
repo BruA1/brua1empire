@@ -18,10 +18,11 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
  const requestedChannel=new URLSearchParams(location.search).get("channel")||"";
  let initialChannelJump=Boolean(requestedChannel);
  let token="";try{token=sessionStorage.getItem("brua1_network_session")||"";}catch{}let config=null,health=null,communityJoined=false,selectedChannel=null,selectedThread=null,chatTimer=null,chatGeneration=0,chatBusy=false,lastChatSignature="";
+ let currentMemberId=null,profileViewSeq=0,ownActivitySeq=0,postBusy=false,postCommunities=[];
  const roleInputs=new Map();
  for(const [group,roles] of Object.entries(professionGroups)){const optgroup=node("optgroup");optgroup.label=group;by("live-role-filter").append(optgroup);const field=node("fieldset"),legend=node("legend",group);field.append(legend);by("profile-roles").append(field);for(const [key,label] of Object.entries(roles)){const option=node("option",label);option.value=key;optgroup.append(option);const wrap=node("label",label),cb=node("input");cb.type="checkbox";cb.value=key;wrap.prepend(cb);field.append(wrap);roleInputs.set(key,cb);}}
  function stopChat(){if(chatTimer!==null)clearInterval(chatTimer);chatTimer=null;chatGeneration++;chatBusy=false;lastChatSignature="";}
- function lockWorkspace(){stopChat();by("paypal-payment-management").hidden=true;communityJoined=false;by("member-profile-view").hidden=true;by("member-profile-content").replaceChildren();workspace.hidden=true;by("live-messages").replaceChildren();by("live-compose").replaceChildren();by("live-directory").replaceChildren();}
+ function lockWorkspace(){stopChat();by("paypal-payment-management").hidden=true;communityJoined=false;currentMemberId=null;profileViewSeq++;clearPostComposer();by("member-profile-view").hidden=true;by("member-profile-content").replaceChildren();workspace.hidden=true;by("live-messages").replaceChildren();by("live-compose").replaceChildren();by("live-directory").replaceChildren();}
  async function loadProfile(){const r=await api("profile"),p=r.profile;for(const [id,key] of [["profile-name","display_name"],["profile-location","location"],["profile-genres","genres"],["profile-skills","instruments"],["profile-url","portfolio_url"],["profile-bio","bio"]])by(id).value=p[key]||"";for(const [key,cb] of roleInputs)cb.checked=r.roles.includes(key);by("profile-visible").checked=!!p.directory_visible;by("profile-available").checked=!!p.available;communityJoined=!!p.directory_visible;renderParticipation();}
  by("profile-save").addEventListener("click",async()=>{const b=by("profile-save"),status=by("profile-status");b.disabled=true;try{const roles=[...roleInputs].filter(([,cb])=>cb.checked).map(([k])=>k);if(roles.length>10)throw Error("Choose up to 10 professions.");await api("profile",{displayName:by("profile-name").value,bio:by("profile-bio").value,location:by("profile-location").value,genres:by("profile-genres").value,instruments:by("profile-skills").value,portfolioUrl:by("profile-url").value,roles,available:by("profile-available").checked,directoryVisible:by("profile-visible").checked});communityJoined=by("profile-visible").checked;renderParticipation();status.textContent=communityJoined?"Profile saved. You are now in the member directory and can join chats.":"Private profile saved. Community participation is off.";await Promise.all([loadDirectory(),loadChannels()]);}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});
  const setStatus=s=>status.textContent=s;
@@ -40,7 +41,7 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
   catch(e){lockWorkspace();by("member-signin-panel").hidden=false;by("retry-workspace").hidden=e.status===401;if(e.status===401){forgetSession();by("logout-member").hidden=true;signInStatus("Your session is not active. Sign in again with your saved access key.");setStatus("Sign in to unlock the community.");}else{setStatus("Your session could not be checked. Retry loading the community.");}return false;}
   by("paypal-payment-management").hidden=!(health?.billingEnabled===true&&config&&!me.freeBeta);
   by("member-signin-panel").hidden=true;by("beta-registration").hidden=true;workspace.hidden=false;by("logout-member").hidden=false;
-  by("member-welcome").textContent="Welcome, "+me.member.display_name+"!";
+  currentMemberId=me.member.id;by("member-welcome").textContent="Welcome, "+me.member.display_name+"!";
   setStatus(me.freeBeta?"Signed in successfully — free founding membership active.":"Signed in successfully — membership active.");
   if(focus&&!initialChannelJump){by("member-welcome").focus({preventScroll:true});by("member-welcome").scrollIntoView({block:"start"});}
   const profileResult=await Promise.allSettled([loadProfile()]);const results=[...profileResult,...await Promise.allSettled([loadDirectory(),loadChannels()])];
@@ -133,18 +134,46 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
  function renderParticipation(){
   by("community-opt-in-notice").textContent=communityJoined?"Your profile is visible to signed-in members. Community chat and forums are enabled.":"Your profile is private. Save it with community participation enabled to appear in the directory and access chat and forums.";
   by("community-live-panel").hidden=!communityJoined;
+  by("profile-post-panel").hidden=!communityJoined;if(!communityJoined)clearPostComposer();
   if(!communityJoined){stopChat();selectedChannel=null;selectedThread=null;by("live-channels").replaceChildren();by("live-messages").replaceChildren();by("live-compose").replaceChildren();}
  }
- let profileViewSeq=0;
  function safeLink(value,label){try{const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password)return null;const a=node("a",label);a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";return a;}catch{return null;}}
  function linkedText(body){const p=node("p");for(const part of String(body||"").split(/(https:\/\/[^\s<>"]+)/g)){const a=part.startsWith("https://")&&safeLink(part,part);p.append(a||document.createTextNode(part));}return p;}
  async function showMemberProfile(id){
   const ticket=++profileViewSeq,viewer=by("member-profile-view"),target=by("member-profile-content");viewer.hidden=false;target.replaceChildren(node("p","Loading member profile…"));viewer.scrollIntoView({block:"start"});
-  try{const r=await api("member-profile?id="+encodeURIComponent(id));if(ticket!==profileViewSeq||workspace.hidden)return;const p=r.profile;target.replaceChildren(node("h3",p.display_name),node("p",(p.roles||"").split(",").filter(Boolean).map(x=>roleLabels[x]||x).join(" · ")||"Community member","role"),node("p",p.location),node("p",p.bio),node("p",p.genres),node("p",p.instruments));if(p.available)target.append(node("p","Available for work or collaboration","role"));const link=safeLink(p.portfolio_url,"Listen / visit portfolio");if(link)target.append(link);target.append(node("h4","Recent community contributions"));for(const update of r.contributions){const item=node("article","","message");item.append(node("strong",update.title),linkedText(update.body),node("small",new Date(update.created_at*1000).toLocaleDateString()));target.append(item);}if(!r.contributions.length)target.append(node("p","No visible contributions yet."));target.append(action("Report profile",async()=>{const reason=window.prompt("Why are you reporting this profile?");if(reason?.trim()){await api("report",{kind:"profile",id,reason:reason.trim().slice(0,1000)});setStatus("Report received for moderator review.");}}));}
+  try{const r=await api("member-profile?id="+encodeURIComponent(id));if(ticket!==profileViewSeq||workspace.hidden)return;const p=r.profile;target.replaceChildren(node("h3",p.display_name),node("p",(p.roles||"").split(",").filter(Boolean).map(x=>roleLabels[x]||x).join(" · ")||"Community member","role"),node("p",p.location),node("p",p.bio),node("p",p.genres),node("p",p.instruments));if(p.available)target.append(node("p","Available for work or collaboration","role"));const link=safeLink(p.portfolio_url,"Listen / visit portfolio");if(link)target.append(link);target.append(node("h4","Recent community contributions"));for(const update of r.contributions)target.append(activityCard(update,true));if(!r.contributions.length)target.append(node("p","No visible contributions yet."));target.append(action("Report profile",async()=>{const reason=window.prompt("Why are you reporting this profile?");if(reason?.trim()){await api("report",{kind:"profile",id,reason:reason.trim().slice(0,1000)});setStatus("Report received for moderator review.");}}));}
   catch(e){if(ticket===profileViewSeq)target.replaceChildren(node("p","Profile unavailable or no longer visible."));}
  }
  by("member-profile-close").addEventListener("click",()=>{profileViewSeq++;by("member-profile-view").hidden=true;by("member-profile-content").replaceChildren();});
- by("profile-share").addEventListener("click",async()=>{if(!communityJoined){by("profile-fields").scrollIntoView();return;}await loadChannels();const r=await api("channels"),feedback=r.channels.find(c=>c.id==="feedback");if(feedback){selectedChannel=feedback;selectedThread=null;await renderChannel();by("live-community").scrollIntoView({block:"start"});}});
+ function activityCard(update,reportable=false){
+  const item=node("article","","message");item.append(node("small",(update.channel_title||update.channel_id||"Community")+" · "+new Date(update.created_at*1000).toLocaleDateString()),node("strong",update.title),linkedText(update.body));
+  if(reportable)item.append(action("Report post",async()=>{const reason=window.prompt("Why are you reporting this post?");if(reason?.trim()){await api("report",{kind:"post",id:update.id,reason:reason.trim().slice(0,1000)});setStatus("Report received for moderator review.");}}));return item;
+ }
+ function clearPostComposer(){ownActivitySeq++;postCommunities=[];by("profile-post-community").replaceChildren(node("option","Choose a discussion community"));by("profile-post-community").options[0].value="";by("profile-post-community").disabled=true;by("profile-post-publish").disabled=true;by("profile-post-title").value="";by("profile-post-body").value="";by("profile-post-status").textContent="";by("profile-own-activity").replaceChildren();}
+ function updatePostButton(){by("profile-post-publish").disabled=postBusy||!communityJoined||!postCommunities.some(c=>c.id===by("profile-post-community").value)||!by("profile-post-body").value.trim();}
+ function setPostCommunities(channels){
+  const select=by("profile-post-community"),previous=select.value;postCommunities=channels.filter(c=>c.kind==="forum");
+  const placeholder=node("option","Choose a discussion community");placeholder.value="";select.replaceChildren(placeholder);
+  for(const c of postCommunities){const o=node("option",c.title);o.value=c.id;select.append(o);}
+  if(postCommunities.some(c=>c.id===previous))select.value=previous;select.disabled=postBusy||!communityJoined||!postCommunities.length;updatePostButton();
+ }
+ async function loadOwnActivity(){
+  const ticket=++ownActivitySeq,id=currentMemberId,target=by("profile-own-activity");if(!communityJoined||!id){target.replaceChildren();return;}
+  target.replaceChildren(node("p","Loading recent activity…"));
+  try{const r=await api("member-profile?id="+encodeURIComponent(id));if(ticket!==ownActivitySeq||id!==currentMemberId||!communityJoined)return;target.replaceChildren(...r.contributions.map(update=>activityCard(update)));if(!r.contributions.length)target.append(node("p","No community posts yet. Share your first thought above."));}
+  catch{if(ticket===ownActivitySeq&&communityJoined)target.replaceChildren(node("p","Recent activity unavailable. Refresh the page to try again."));}
+ }
+ by("profile-post-community").addEventListener("change",updatePostButton);
+ by("profile-post-body").addEventListener("input",updatePostButton);
+ by("profile-post-publish").addEventListener("click",async()=>{
+  if(postBusy||!communityJoined||!currentMemberId)return;
+  const memberId=currentMemberId,channel=postCommunities.find(c=>c.id===by("profile-post-community").value),body=by("profile-post-body").value.trim(),title=by("profile-post-title").value.trim()||body.split(/\s+/).join(" ").slice(0,140),notice=by("profile-post-status");
+  if(!channel||!body||body.length>2000||title.length>140)return;
+  postBusy=true;updatePostButton();for(const id of ["profile-post-community","profile-post-title","profile-post-body"])by(id).disabled=true;notice.textContent="Publishing…";
+  try{await api("threads",{channel:channel.id,title,body});if(memberId!==currentMemberId||!communityJoined)return;by("profile-post-title").value="";by("profile-post-body").value="";notice.textContent="Published to "+channel.title+". Your post is visible to community members.";await loadOwnActivity();if(selectedChannel?.id===channel.id&&!selectedThread){try{await renderChannel();}catch{}}}
+  catch(e){if(memberId===currentMemberId&&communityJoined)notice.textContent=e.status===429?"Posting limit reached. Please wait before retrying.":e.status===403?"Community participation is required. Your draft is retained.":"Publication could not be confirmed. Check recent activity before retrying; your draft is retained.";}
+  finally{postBusy=false;by("profile-post-title").disabled=false;by("profile-post-body").disabled=false;by("profile-post-community").disabled=!communityJoined||!postCommunities.length;updatePostButton();}
+ });
  async function loadDirectory(){
   const r=await api("directory?q="+encodeURIComponent(by("live-directory-search").value)+"&role="+encodeURIComponent(by("live-role-filter").value));const target=by("live-directory");target.replaceChildren();
   for(const p of r.profiles){const card=node("article","","profile");card.append(node("h3",p.display_name),node("p",(p.roles||"").split(",").filter(Boolean).map(r=>roleLabels[r]||r).join(" · ")||"Member","role"),node("p",p.location),node("p",p.instruments),node("p",p.genres),node("p",p.bio));if(p.available)card.append(node("p","Available for work or collaboration","role"));if(p.portfolio_url){try{const u=new URL(p.portfolio_url);if(u.protocol==="https:"&&!u.username&&!u.password){const a=node("a","Portfolio / website");a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";card.append(a);}}catch{}}card.append(action("View profile",()=>showMemberProfile(p.member_id)));target.append(card);}
@@ -153,7 +182,7 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
  by("live-directory-button").addEventListener("click",()=>loadDirectory().catch(e=>setStatus(e.message)));
  async function loadChannels(){
   if(!communityJoined){renderParticipation();return;}
-  const r=await api("channels"),target=by("live-channels");target.replaceChildren();
+  const r=await api("channels"),target=by("live-channels");if(!communityJoined||workspace.hidden)return;setPostCommunities(r.channels);await loadOwnActivity();target.replaceChildren();
   for(const c of r.channels)target.append(action("# "+c.title,async()=>{selectedChannel=c;selectedThread=null;await renderChannel();}));
   if(r.channels.length){selectedChannel=r.channels.find(c=>c.id===requestedChannel)||r.channels.find(c=>c.id==="general")||r.channels[0];selectedThread=null;await renderChannel();}
  }
