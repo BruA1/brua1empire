@@ -179,3 +179,24 @@ test('Central Brain feed is authenticated, read-only, bounded, and fails closed'
  const serialized=JSON.stringify(data);for(const secret of ['fixture-token','fixture-credential','private-notes'])assert.ok(!serialized.includes(secret));
  broken=true;assert.equal((await route(req('/api/central-brain'),env,opt)).status,503);
 });
+
+test('owner intake records exactly one immutable request without deciding it',async t=>{
+ const db=fixture(t);db.exec(await readFile(new URL('../workers/brua1-owner-admin/approval-schema.sql',import.meta.url),'utf8'));
+ const binding={prepare(sql){const s=db.prepare(sql);const wrap=(args=[])=>({bind:(...a)=>wrap(a),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)});return wrap();}};
+ const env={...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'};
+ const body={department:'qa',priority:'high',sourceId:'QA-001',revision:'a'.repeat(64),title:'Review release',action:'Approve exact video',evidence:'QA Review Log row 15'};
+ const post=(data=body,jwt=valid,origin='https://admin.brua1.com')=>new Request('https://admin.brua1.com/api/approval-intake',{method:'POST',headers:{'Cf-Access-Jwt-Assertion':jwt,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)});
+ assert.equal((await route(post(body,''),env,opts)).status,403);
+ assert.equal((await route(post(body,valid,'https://evil.example'),env,opts)).status,403);
+ assert.equal((await route(post({...body,revision:'latest'}),env,opts)).status,400);
+ assert.equal((await route(post({...body,evidence:'token: fixture-secret'}),env,opts)).status,400);
+ assert.equal((await route(post({...body,department:'unknown'}),env,opts)).status,400);
+ assert.equal((await route(post({...body,decision:'approved'}),env,opts)).status,400);
+ assert.equal((await route(req('/api/approval-intake'),env,opts)).status,405);
+ for(let i=0;i<2;i++)assert.equal((await route(post(),env,opts)).status,200);
+ assert.equal((await route(post({...body,action:'Different scope'}),env,opts)).status,409);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM os_approval_requests WHERE id='intake-qa-qa-001'").get().n,1);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_approval_decisions').get().n,0);
+ const data=await (await route(req('/api/approvals'),env,opts)).json();const item=data.approvals.find(x=>x.id==='intake-qa-qa-001');assert.equal(item.decision,null);assert.match(item.scope,/QA Review Log row 15/);
+ assert.equal((await route(post({...body,revision:'b'.repeat(64)}),env,opts)).status,200);
+});
