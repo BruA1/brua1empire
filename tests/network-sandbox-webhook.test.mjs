@@ -68,6 +68,8 @@ test("sandbox registers all ten events, verifies signature, automatically grants
  assert.equal(canceled.status,"CANCELED");
  assert.equal(canceled.access_until,Date.parse(next)/1000);
  assert.equal(db.prepare("SELECT status FROM network_verified_inbox WHERE event_id='CANCELLED'").get().status,"RECONCILED");
+ // The synthetic paid member explicitly opts into community participation before chat.
+ db.prepare("INSERT INTO network_profiles(member_id,display_name,directory_visible) VALUES(?,?,1)").run("m","Test");
  const chatRequest=()=>handleNetworkSandbox({env,path:"/api/network-test/chat",data:{sessionToken:token,cycle:"monthly"},origin:new URL(url).origin,paypal});
  const count=()=>db.prepare("SELECT COUNT(*) AS n FROM network_chat_messages").get().n;
  const initial=count(),paidChat=await chatRequest();
