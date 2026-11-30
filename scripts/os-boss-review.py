@@ -99,17 +99,28 @@ def check_deployment():
         after=local_tree(changed)
         if before==after:continue
         parents=git("rev-list","--parents","-n","1",changed).split()[1:]
-        require(len(parents)==2,"Protected change is not a two-parent PR merge")
+        require(len(parents) in (1,2),"Unsupported protected merge parent count")
         prs=pages("/repos/BruA1/brua1empire/commits/"+changed+"/pulls")
         candidates=[p for p in prs if p.get("merged_at") and p.get("merge_commit_sha")==changed and p["base"]["ref"]=="main"]
         require(len(candidates)==1,"No unique reviewed merge for changed backend")
         pr=candidates[0]
         head=pr["head"]["sha"]
-        require(head==parents[1],"Exact PR head does not match merge parent")
+        require(re.fullmatch(r"[0-9a-f]{40}",head),"Invalid PR revision")
         proposed=remote_tree(head)
-        require(proposed==local_tree(head),"Remote exact PR tree differs from local history")
-        base=git("merge-base",parents[0],head)
-        verify_merge_delta(before,after,local_tree(base),proposed)
+        if len(parents)==2:
+            require(head==parents[1],"Exact PR head does not match merge parent")
+            require(proposed==local_tree(head),"Remote exact PR tree differs from local history")
+            base=git("merge-base",parents[0],head)
+            branch_base=local_tree(base)
+        else:
+            # GitHub squash merges have one parent. Require the unique merged PR
+            # and compare its exact source against the actual merge base.
+            comparison=api("/repos/BruA1/brua1empire/compare/"+parents[0]+"..."+head)
+            base=comparison["merge_base_commit"]["sha"]
+            require(re.fullmatch(r"[0-9a-f]{40}",base),"Invalid squash PR merge base")
+            branch_base=remote_tree(base)
+            require(branch_base==local_tree(base),"Remote squash merge base differs from local history")
+        verify_merge_delta(before,after,branch_base,proposed)
         verified+=1
         print("PASS: Protected merge PR #"+str(pr["number"])+" exact source delta verified")
     require(verified>0,"No attributable protected backend commit")
