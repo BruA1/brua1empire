@@ -1,6 +1,7 @@
 import {networkBroker} from "./paypal-broker-client.mjs";
 import {beginEnrollment,refreshEnrollment,cancelEnrollment} from "./enrollment.mjs";
 import {redeemInvite,login,logout} from "./auth.mjs";
+import {PASSWORD_TERMS,passwordReady,emailChallenge,passwordRegister,passwordLogin,changePassword} from "./password-auth.mjs";
 import {BETA_TERMS,betaOpen,betaStats,registerFounder,verifyTurnstile} from "./founding-beta.mjs";
 // Isolated community API; invite authentication and member features remain locked by default.
 const ORIGIN="https://brua1.com";
@@ -47,7 +48,7 @@ export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}
    try{const probe=await networkBroker(env).readiness();brokerConnected=probe.authenticated===true;}catch{}
    const locked=env.NETWORK_MEMBER_API_ENABLED!=="true"&&env.NETWORK_INVITE_AUTH_ENABLED!=="true"&&env.NETWORK_BILLING_ENABLED!=="true";
    const info=await env.NETWORK_DB?.prepare("SELECT COUNT(*) AS n FROM network_channels").first();
-   return response(info?.n===10?200:503,{service:"brua1-music-network",databaseReady:info?.n===10,brokerConnected,memberApiEnabled:env.NETWORK_MEMBER_API_ENABLED==="true",inviteAuthEnabled:env.NETWORK_INVITE_AUTH_ENABLED==="true",billingEnabled:env.NETWORK_BILLING_ENABLED==="true",publicBetaEnabled:betaOpen(env),locked},origin===ORIGIN);
+   return response(info?.n===10?200:503,{service:"brua1-music-network",databaseReady:info?.n===10,brokerConnected,memberApiEnabled:env.NETWORK_MEMBER_API_ENABLED==="true",inviteAuthEnabled:env.NETWORK_INVITE_AUTH_ENABLED==="true",billingEnabled:env.NETWORK_BILLING_ENABLED==="true",publicBetaEnabled:betaOpen(env),passwordAuthEnabled:passwordReady(env),locked},origin===ORIGIN);
   }catch{return response(503,{service:"brua1-music-network",databaseReady:false},false)}
  }
  if(url.protocol!=="https:"||origin!==ORIGIN)return response(403,{error:"Origin not allowed"},false);
@@ -57,11 +58,30 @@ export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}
  try{
  if(p==="/api/network/beta/config"&&request.method==="GET"){
   if(!betaOpen(env))return response(503,{error:"Founding enrollment is closed"});
-  return response(200,{...await betaStats(db,now),siteKey:env.TURNSTILE_SITE_KEY,termsVersion:BETA_TERMS});
+  return response(200,{...await betaStats(db,now),siteKey:env.TURNSTILE_SITE_KEY,termsVersion:env.NETWORK_PASSWORD_AUTH_ENABLED==="true"?PASSWORD_TERMS:BETA_TERMS,passwordAuthEnabled:passwordReady(env)});
+ }
+ if(p==="/api/network/auth/email-code"&&request.method==="POST"){
+  if(!passwordReady(env))return response(503,{error:"Email verification unavailable"});
+  const x=await json(request),account=x.purpose==="upgrade"?await signedIn(request,db,now):null;
+  if(x.purpose==="upgrade"&&!account)return response(401,{error:"Sign in to upgrade"});
+  if(x.purpose==="signup"&&!betaOpen(env))return response(503,{error:"Founding enrollment is closed"});
+  if(!await verifyChallenge(env,x.challengeToken))return response(403,{error:"Human verification required"});
+  const result=await emailChallenge(db,env,x,now,request.headers.get("CF-Connecting-IP"),account?.id||null);return response(result.status,result.data);
+ }
+ if(p==="/api/network/auth/password-login"&&request.method==="POST"){
+  if(!passwordReady(env))return response(503,{error:"Password sign-in unavailable"});
+  const result=await passwordLogin(db,await json(request),now,request.headers.get("CF-Connecting-IP"));return response(result.status,result.data);
+ }
+ if((p==="/api/network/auth/upgrade-password"||p==="/api/network/auth/reset-password")&&request.method==="POST"){
+  if(!passwordReady(env))return response(503,{error:"Password service unavailable"});
+  const upgrade=p.endsWith("upgrade-password"),account=upgrade?await signedIn(request,db,now):null;
+  if(upgrade&&!account)return response(401,{error:"Sign in to upgrade"});
+  const result=await changePassword(db,await json(request),now,account?.id||null);return response(result.status,result.data);
  }
  if(p==="/api/network/auth/register"&&request.method==="POST"){
   if(!betaOpen(env))return response(503,{error:"Founding enrollment is closed"});
   const x=await json(request);
+  if(env.NETWORK_PASSWORD_AUTH_ENABLED==="true"){if(!passwordReady(env))return response(503,{error:"Verified registration unavailable"});const result=await passwordRegister(db,x,now);return response(result.status,result.data);}
   if(!await verifyChallenge(env,x.challengeToken))return response(403,{error:"Human verification required"});
   const result=await registerFounder(db,x,now);
   return result?response(201,result):response(409,{error:"Founding cohort is full"});
@@ -88,7 +108,7 @@ export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}
  }
  const who=await member(request,db,now);if(!who)return response(401,{error:"Active membership required"});
  const get=request.method==="GET",post=request.method==="POST";
- if(p==="/api/network/me"&&get){const sub=await first(db,"SELECT status,provider_subscription_id FROM network_memberships WHERE member_id=?",who.id);return response(200,{member:who,freeBeta:sub?.status==="TRIAL"&&!sub.provider_subscription_id});}
+ if(p==="/api/network/me"&&get){const sub=await first(db,"SELECT status,provider_subscription_id FROM network_memberships WHERE member_id=?",who.id);const passwordAccount=passwordReady(env)?await first(db,"SELECT 1 AS configured FROM network_password_accounts WHERE member_id=?",who.id):null;return response(200,{member:who,freeBeta:sub?.status==="TRIAL"&&!sub.provider_subscription_id,passwordConfigured:!!passwordAccount});}
  if(["/api/network/channels","/api/network/chat","/api/network/threads","/api/network/posts"].includes(p)){const participant=await first(db,"SELECT directory_visible FROM network_profiles WHERE member_id=?",who.id);if(participant?.directory_visible!==1)return response(403,{error:"Opt into the community directory to participate"});}
  if(p==="/api/network/channels"&&get)return response(200,{channels:await all(db,"SELECT id,title,kind FROM network_channels WHERE enabled=1 ORDER BY title")});
  if(p==="/api/network/directory"&&get){
