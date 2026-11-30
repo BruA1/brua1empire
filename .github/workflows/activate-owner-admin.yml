@@ -15,26 +15,56 @@ concurrency:
   group: brua1-owner-admin-stage
   cancel-in-progress: false
 jobs:
-  activate:
+  verify:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      protected_backend: ${{ steps.provenance.outputs.protected_backend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact merged backend provenance
+        id: provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/os-boss-review.py --deploy
+          echo "protected_backend=$(python3 scripts/os-boss-review.py --needs-release-approval)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test owner dashboard
+        run: node --test tests/owner-admin.test.mjs
+      - name: Test approval policy
+        run: python3 scripts/os-boss-review.py --self-test
+  release-authorization:
+    needs: verify
+    if: needs.verify.outputs.protected_backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: os-boss-review
+    permissions: {}
+    steps:
+      - name: Record protected release authorization
+        run: echo "Owner-designated reviewer authorized this exact workflow revision. No reviewer App credential is used."
+  activate:
+    needs: [verify, release-authorization]
+    if: always() && github.ref == 'refs/heads/main' && needs.verify.result == 'success' && ((needs.verify.outputs.protected_backend == 'true' && needs.release-authorization.result == 'success') || (needs.verify.outputs.protected_backend == 'false' && needs.release-authorization.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: website-production
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify exact Boss-approved backend before exposing deployment secrets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OS_BOSS_REVIEWER_LOGIN: ${{ vars.OS_BOSS_REVIEWER_LOGIN }}
-        run: python3 scripts/os-boss-review.py --deploy
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Test owner dashboard
-        run: node --test tests/owner-admin.test.mjs
       - name: Verify and activate isolated existing owner Worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
