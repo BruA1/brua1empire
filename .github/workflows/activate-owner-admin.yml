@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/activate-owner-admin.yml'
       - 'scripts/activate-owner-admin.py'
+      - 'scripts/os-boss-review.py'
       - 'workers/brua1-owner-admin/**'
       - 'tests/owner-admin.test.mjs'
   workflow_dispatch:

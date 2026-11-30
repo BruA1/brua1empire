@@ -74,22 +74,57 @@ def check_pr(number):
     else:
         print("ADVISORY: Independent Boss reviewer not configured; use CEO/Boss bridge authorization")
     print("PASS: Scope check; authorization remains a separate procedural record")
+def changed_paths(before,after):
+    return {p for p in before.keys()|after.keys() if before.get(p)!=after.get(p)}
+def verify_merge_delta(before,after,branch_base,head):
+    # The exact PR may be based on an older main. Verify its changes, not
+    # unrelated files inherited from the actual first parent of the merge.
+    delta=changed_paths(before,after)
+    proposed=changed_paths(branch_base,head)
+    require(delta<=proposed,"Protected merge introduced a change absent from the exact PR")
+    require(all(after.get(p)==head.get(p) for p in delta),"Protected merged file differs from exact PR revision")
+    # A PR must not silently discard any protected change it proposed.
+    require(all(after.get(p)==head.get(p) for p in proposed),"Protected PR change omitted or altered during merge")
 def check_deployment():
     current=local_tree("HEAD")
-    if current==local_tree(BASELINE):
+    baseline=local_tree(BASELINE)
+    if current==baseline:
         print("PASS: Backend tree unchanged from previously deployed baseline");return
-    # Find most recent actual protected-tree change, ignoring unrelated main commits.
     commits=git("rev-list","--first-parent",BASELINE+"..HEAD").splitlines()
     require(len(commits)<=500,"Review history exceeds bounded verification")
-    changed=next((c for c in commits if local_tree(c)!=local_tree(c+"^1")),None)
-    require(bool(changed),"No attributable protected backend commit")
-    prs=pages("/repos/BruA1/brua1empire/commits/"+changed+"/pulls")
-    candidates=[p for p in prs if p.get("merged_at") and p.get("merge_commit_sha")==changed and p["base"]["ref"]=="main"]
-    require(len(candidates)==1,"No unique reviewed merge for changed backend")
-    pr=candidates[0]
-    head=pr["head"]["sha"]
-    require(remote_tree(head)==current,"Deployed backend differs from exact merged PR source tree")
-    print("PASS: Deployment backend matches exact merged PR tree; protected release authorization still required")
+    require(bool(commits) and git("rev-parse",commits[-1]+"^1")==BASELINE,"Baseline not on first-parent history")
+    verified=0
+    for changed in reversed(commits):
+        before=local_tree(changed+"^1")
+        after=local_tree(changed)
+        if before==after:continue
+        parents=git("rev-list","--parents","-n","1",changed).split()[1:]
+        require(len(parents) in (1,2),"Unsupported protected merge parent count")
+        prs=pages("/repos/BruA1/brua1empire/commits/"+changed+"/pulls")
+        candidates=[p for p in prs if p.get("merged_at") and p.get("merge_commit_sha")==changed and p["base"]["ref"]=="main"]
+        require(len(candidates)==1,"No unique reviewed merge for changed backend")
+        pr=candidates[0]
+        head=pr["head"]["sha"]
+        require(re.fullmatch(r"[0-9a-f]{40}",head),"Invalid PR revision")
+        proposed=remote_tree(head)
+        if len(parents)==2:
+            require(head==parents[1],"Exact PR head does not match merge parent")
+            require(proposed==local_tree(head),"Remote exact PR tree differs from local history")
+            base=git("merge-base",parents[0],head)
+            branch_base=local_tree(base)
+        else:
+            # GitHub squash merges have one parent. Require the unique merged PR
+            # and compare its exact source against the actual merge base.
+            comparison=api("/repos/BruA1/brua1empire/compare/"+parents[0]+"..."+head)
+            base=comparison["merge_base_commit"]["sha"]
+            require(re.fullmatch(r"[0-9a-f]{40}",base),"Invalid squash PR merge base")
+            branch_base=remote_tree(base)
+            require(branch_base==local_tree(base),"Remote squash merge base differs from local history")
+        verify_merge_delta(before,after,branch_base,proposed)
+        verified+=1
+        print("PASS: Protected merge PR #"+str(pr["number"])+" exact source delta verified")
+    require(verified>0,"No attributable protected backend commit")
+    print("PASS: All protected merge deltas verified; protected release authorization still required")
 def selftest():
     p={"user":{"login":"admin-agent"},"head":{"sha":"a"*40}}
     good={"id":1,"user":{"login":"boss-agent"},"state":"APPROVED","commit_id":"a"*40,"submitted_at":"2026-11-29T00:00:00Z"}
@@ -110,6 +145,18 @@ def selftest():
         try: admin_scope(p,[f],"admin-agent","boss-agent")
         except RuntimeError: pass
         else: raise AssertionError("Secretary outside-scope file accepted")
+    # Parallel PRs may preserve unrelated merged changes, but may not alter
+    # proposed content, inject a protected file, or silently drop a PR delta.
+    base={"a":("100644","old"),"b":("100644","old")}
+    first={"a":("100644","new-a"),"b":("100644","old")}
+    head={"a":("100644","old"),"b":("100644","new-b")}
+    merged={"a":("100644","new-a"),"b":("100644","new-b")}
+    verify_merge_delta(first,merged,base,head)
+    verify_merge_delta(base,{"a":base["a"]},base,{"a":base["a"]})
+    for bad in [first,{**merged,"b":("100644","tampered")},{**merged,"c":("100644","injected")},{**merged,"a":base["a"]}]:
+        try: verify_merge_delta(first,bad,base,head)
+        except RuntimeError: pass
+        else: raise AssertionError("Invalid protected merge accepted")
     print("PASS: exact approval and Executive Command Center-only scope tests")
 if __name__=="__main__":
     try:
