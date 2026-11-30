@@ -1,4 +1,4 @@
-name: Boss backend approval
+name: Boss backend scope and advisory review
 on:
   pull_request:
     branches: [main]
@@ -18,7 +18,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-      - name: Verify trusted base policy
+      - name: Verify trusted base scope and advisory review
         env:
           GH_TOKEN: ${{ github.token }}
           OS_ADMIN_DEVELOPER_LOGIN: ${{ vars.OS_ADMIN_DEVELOPER_LOGIN }}
