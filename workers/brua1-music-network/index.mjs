@@ -60,6 +60,7 @@ export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}
   if(!betaOpen(env))return response(503,{error:"Founding enrollment is closed"});
   return response(200,{...await betaStats(db,now),siteKey:env.TURNSTILE_SITE_KEY,termsVersion:env.NETWORK_PASSWORD_AUTH_ENABLED==="true"?PASSWORD_TERMS:BETA_TERMS,passwordAuthEnabled:passwordReady(env)});
  }
+ if(p==="/api/network/auth/config"&&request.method==="GET"){if(!passwordReady(env))return response(503,{error:"Password service unavailable"});return response(200,{siteKey:env.TURNSTILE_SITE_KEY});}
  if(p==="/api/network/auth/email-code"&&request.method==="POST"){
   if(!passwordReady(env))return response(503,{error:"Email verification unavailable"});
   const x=await json(request),account=x.purpose==="upgrade"?await signedIn(request,db,now):null;
