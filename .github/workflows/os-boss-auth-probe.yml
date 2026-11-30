@@ -1,0 +1,88 @@
+name: Verify Boss reviewer authentication (read only)
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'BruA1/brua1empire' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: os-boss-review
+    steps:
+      - name: Verify registered app and scoped installation
+        env:
+          APP_ID: ${{ vars.OS_BOSS_APP_ID }}
+          APP_KEY: ${{ secrets.OS_BOSS_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, pathlib, subprocess, tempfile, time, urllib.request
+          import urllib.error
+          def require(ok):
+              if not ok:
+                  raise RuntimeError("Configuration mismatch")
+          def b64(value):
+              return base64.urlsafe_b64encode(value).decode().rstrip("=")
+          def api(path, token, method="GET", body=None):
+              request = urllib.request.Request("https://api.github.com"+path, method=method,
+                  headers={"Authorization":"Bearer "+token, "Accept":"application/vnd.github+json",
+                           "X-GitHub-Api-Version":"2022-11-28", "Content-Type":"application/json"},
+                  data=json.dumps(body).encode() if body is not None else None)
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  payload=response.read()
+                  return json.loads(payload) if payload else None
+          token=None
+          stage="configuration"
+          try:
+              app_id=os.environ.pop("APP_ID","")
+              key=os.environ.pop("APP_KEY","")
+              require(app_id=="5986155" and bool(key))
+              now=int(time.time())
+              header=b64(b'{"alg":"RS256","typ":"JWT"}')
+              claims=b64(json.dumps({"iat":now-60,"exp":now+480,"iss":app_id}).encode())
+              signing=header+"."+claims
+              stage="key signing"
+              with tempfile.TemporaryDirectory() as directory:
+                  path=pathlib.Path(directory)/"key.pem"
+                  fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                  with os.fdopen(fd,"w") as file: file.write(key)
+                  del key
+                  signature=subprocess.run(["openssl","dgst","-sha256","-sign",str(path)],
+                      input=signing.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                      check=True,timeout=10).stdout
+              jwt=signing+"."+b64(signature)
+              stage="application identity"
+              app=api("/app",jwt)
+              require(app["id"]==int(app_id) and app["slug"]=="brua1-boss-reviewer1")
+              stage="installation scope"
+              install=api("/repos/BruA1/brua1empire/installation",jwt)
+              require(install["app_id"]==int(app_id) and install["repository_selection"]=="selected"
+                      and install["account"]["login"]=="BruA1"
+                      and not install.get("suspended_at"))
+              require(install["permissions"].get("contents")=="read"
+                      and install["permissions"].get("pull_requests")=="write"
+                      and set(install["permissions"])<= {"contents","pull_requests","metadata"})
+              stage="read-only token"
+              issued=api("/app/installations/"+str(install["id"])+"/access_tokens",jwt,"POST",
+                  {"repositories":["brua1empire"],"permissions":{"contents":"read","pull_requests":"read"}})
+              token=issued["token"]
+              require(issued["permissions"].get("contents")=="read"
+                      and issued["permissions"].get("pull_requests")=="read"
+                      and all(v=="read" for v in issued["permissions"].values()))
+              stage="repository access"
+              repos=api("/installation/repositories?per_page=100",token)
+              require(repos["total_count"]==1 and repos["repositories"][0]["full_name"]=="BruA1/brua1empire")
+              require(api("/repos/BruA1/brua1empire/pulls/71",token)["number"]==71)
+              stage="token revocation"
+              api("/installation/token",token,"DELETE")
+              token=None
+              print("PASS: app 5986155; brua1-boss-reviewer1; selected repository; read-only authentication verified.")
+              print("No pull request review, merge, source edit or deployment performed.")
+          except Exception as exc:
+              if token:
+                  try: api("/installation/token",token,"DELETE")
+                  except Exception: pass
+              code=getattr(exc,"code",None)
+              print("BLOCKED: "+stage+(" HTTP "+str(code) if isinstance(code,int) else ""))
+              raise SystemExit(1)
+          PY
