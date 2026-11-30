@@ -80,6 +80,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
         run: |
           if git diff --name-only HEAD^1 HEAD | grep -Fxq 'workers/brua1-owner-admin/activate-agent-gateway.py'; then
             python3 workers/brua1-owner-admin/activate-agent-gateway.py
