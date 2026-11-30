@@ -4,6 +4,7 @@ def require(condition, reason):
     if not condition: raise SystemExit(reason)
 account=os.environ["CLOUDFLARE_ACCOUNT_ID"]
 token=os.environ["CLOUDFLARE_API_TOKEN"]
+d1_token=os.environ.get("CLOUDFLARE_D1_API_TOKEN") or token
 require(re.fullmatch(r"[a-f0-9]{32}",account),"Invalid account")
 root="https://api.cloudflare.com/client/v4/accounts/"+account
 prod="brua1-os-agent-gateway"
@@ -11,11 +12,24 @@ qa=prod+"-qa"
 prod_db="321e8504-d46b-4f63-b657-67dc49de0683"
 qa_db="76f2ffc4-249c-4203-a8c9-5df444f010e5"
 def api(path,body=None):
-    req=urllib.request.Request(root+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+    # Keep the Worker deployment credential separate from D1 query access.
+    is_d1=path.startswith("/d1/database/")
+    credential=d1_token if is_d1 else token
+    # Report only an endpoint category; never log a URL, body, or credential.
+    if is_d1:
+        operation="D1 query" if path.endswith("/query") else "D1 metadata"
+    elif path.endswith("/settings"):
+        operation="Worker settings"
+    elif path.endswith("/subdomain"):
+        operation="Worker hostname"
+    else:
+        operation="Worker inventory"
+    req=urllib.request.Request(root+path,headers={"Authorization":"Bearer "+credential,"Accept":"application/json","Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
     try:
         with urllib.request.urlopen(req,timeout=30) as response: data=json.load(response)
     except urllib.error.HTTPError as e:
-        raise SystemExit("Cloudflare API HTTP "+str(e.code)+"; no response logged") from None
+        hint="; verify scoped D1 credential permissions" if is_d1 and e.code in (401,403) else ""
+        raise SystemExit(operation+" HTTP "+str(e.code)+hint+"; no response details logged") from None
     require(data.get("success"),"Cloudflare API rejected request")
     require((data.get("result_info") or {}).get("total_pages",1)<=1,"Incomplete account inventory")
     return data["result"]
