@@ -124,3 +124,30 @@ test('approval route is owner-authenticated and records a real exact-revision de
  assert.equal(result.approvals.find(a=>a.id==='paypal').decision,'approved');
  assert.equal(db.prepare('SELECT count(*) AS n FROM os_approval_decisions').get().n,1);
 });
+
+test('dashboard approval queue moves confirmed decisions to history and keeps unresolved health visible',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const {dashboard}=await import('../workers/brua1-owner-admin/dashboard.mjs');
+ const nodes=new Map();const make=()=>({value:'',textContent:'',disabled:false,children:[],append(...items){for(const x of items){if(x.parent)x.parent.children=x.parent.children.filter(y=>y!==x);x.parent=this;this.children.push(x)}},replaceChildren(){this.children=[]},addEventListener(){}});
+ const get=id=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id)};
+ get('command-filter').value='all';
+ let rows=[{id:'pending',revision:'v2',title:'Pending decision',scope:'Read only',decision:null},{id:'done',revision:'v1',title:'Completed decision',scope:'Read only',decision:'approved',decidedAt:1700000000}];
+ let fail=false;
+ const fetch=async(path,opts={})=>{
+ if(path==='/api/approvals'&&opts.method==='POST'){const body=JSON.parse(opts.body);rows=rows.map(r=>r.id===body.id&&r.revision===body.revision?{...r,decision:body.decision,decidedAt:1700000000}:r);return {ok:true,json:async()=>body};}
+ if(path==='/api/approvals')return {ok:!fail,status:fail?503:200,json:async()=>({approvals:rows})};
+ if(path.startsWith('/api/commands'))return {ok:true,json:async()=>({commands:[]})};
+ return {ok:false,status:503};
+ };
+ const html=dashboard('fixture');const script=html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+ assert.match(html,/<details><summary id="approval-history-summary">/);assert.match(html,/<details><summary>Verified system health/);
+ runInNewContext(script,{document:{getElementById:get,createElement:make,querySelectorAll:()=>[]},fetch,URLSearchParams});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(get('approval-list').children.length,1);assert.equal(get('approval-history').children.length,1);
+ assert.match(get('approval-notice').textContent,/1 outstanding executive decision/);
+ assert.ok(get('health-verified').children.includes(get('health-commands')));assert.ok(get('health-unresolved').children.includes(get('health-members')));
+ await get('approval-list').children[0].children.at(-1).children[0].onclick();
+ assert.equal(get('approval-list').children.length,0);assert.equal(get('approval-history').children.length,2);assert.equal(get('approval-notice').textContent,'All caught up — No outstanding executive decisions');
+ rows=Array.from({length:100},(_,i)=>({id:'fixture'+i,revision:'v1',decision:'approved'}));await get('approval-refresh').onclick();assert.match(get('approval-notice').textContent,/older requests may exist/);
+ fail=true;await get('approval-refresh').onclick();assert.match(get('approval-notice').textContent,/unavailable/);
+});
