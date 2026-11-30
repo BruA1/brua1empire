@@ -3,6 +3,7 @@ import {registry} from "./registry.mjs";
 import {dashboard} from "./dashboard.mjs";
 import {commands} from "./commands.mjs";
 import {approvals} from "./approvals.mjs";
+import {approvalIntake} from "./approval-intake.mjs";
 import {centralBrain} from "./central-brain.mjs";
 const headers={"Cache-Control":"private, no-store, max-age=0","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow, noarchive","Permissions-Policy":"camera=(), microphone=(), geolocation=()","Cross-Origin-Resource-Policy":"same-origin"};
 const json=(data,status=200)=>Response.json(data,{status,headers});
@@ -13,6 +14,7 @@ export async function route(request,env,opts={}){
  if(typeof origin!=="string"||!/^https:\/\/(?:admin\.brua1\.com|brua1-owner-admin\.[a-z0-9-]+\.workers\.dev)$/.test(origin)||url.origin!==origin)return json({error:"Not found"},404);
  if(!await authorized(request,env,opts))return json({error:"Owner sign-in required"},403);
  if(url.pathname==="/api/commands"||url.pathname.startsWith("/api/commands/")){const result=await commands(request,env,origin);return json(result.data,result.status);}
+ if(url.pathname==="/api/approval-intake"){const result=await approvalIntake(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/approvals"){const result=await approvals(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/central-brain"){const result=await centralBrain(request,env,opts.brain??{});return json(result.data,result.status);}
  if(request.method!=="GET")return json({error:"Read-only dashboard"},405);
