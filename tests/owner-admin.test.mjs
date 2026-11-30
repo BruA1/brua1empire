@@ -125,7 +125,7 @@ test('agent gateway fails closed on missing credentials, duplicate identities, d
  for(const [token,over,headers,expected] of [
   ['x'.repeat(64),{}, {},403],[bossToken,{AGENT_ADMIN_SHA256:agents.AGENT_BOSS_SHA256},{},403],
   [bossToken,{OS_AGENTS_ENABLED:'false'},{},503],[bossToken,{NETWORK_DB:{}},{},503],
-  [bossToken,{},{Origin:agentHost},403],[bossToken,{},{Cookie:'x=1'},403]
+  [bossToken,{},{Origin:agentHost},403],[bossToken,{},{Cookie:'x=1'},403],[bossToken,{},{'Sec-Fetch-Site':'same-origin'},403]
  ])assert.equal((await call('/claim',{},token,1000,over,headers)).status,expected);
  assert.equal(db.prepare('SELECT count(*) AS n FROM os_agent_runs').get().n,0);
 });
@@ -164,4 +164,21 @@ test('expired unstarted leases retry at most three times; expired started work i
  assert.equal((await (await call('/claim',{},bossToken,4900)).json()).command,null);
  assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(second).status,'blocked');
  assert.equal((await call('/finish',{id:second,leaseToken:c.leaseToken,status:'completed',result:'Late result'},bossToken,4900)).status,409);
+});
+
+test('existing owner commands stay readable before runtime migration; gateway fails closed until installed',async t=>{
+ const db=fixture(t);db.exec(commandSchema);
+ const binding={prepare(sql){const s=db.prepare(sql);const wrap=(args=[])=>({bind:(...a)=>wrap(a),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)});return wrap();}};
+ const env={...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'};
+ const created=await (await route(submit(sample()),env,opts)).json();assert.equal(created.status,'queued');
+ const before=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(before.status,'queued');assert.equal(before.result,undefined);
+ const list=await (await route(req('/api/commands'),env,opts)).json();assert.equal(list.commands.length,1);
+ const agentEnv={COMMAND_DB:binding,OS_AGENTS_ENABLED:'true',AGENT_GATEWAY_ORIGIN:agentHost,AGENT_BOSS_SHA256:await sha256(bossToken),AGENT_ADMIN_SHA256:await sha256(adminToken)};
+ const claim=()=>agentRoute(new Request(agentHost+'/claim',{method:'POST',headers:{Authorization:'Bearer '+bossToken,'Content-Type':'application/json'},body:'{}'}),agentEnv);
+ assert.equal((await claim()).status,503);
+ db.exec(agentSchema);db.exec(agentSchema);
+ const after=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(after.status,'queued');assert.equal(after.result,null);assert.equal(after.attempts,0);
+ assert.equal((await (await claim()).json()).command.id,created.id);
 });
