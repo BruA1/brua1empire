@@ -23,7 +23,7 @@ export async function systemHealth(request,env,now=Math.floor(Date.now()/1000)){
   const last=runtime?await db.prepare("SELECT MAX(updated_at) AS lastRun, COUNT(*) AS attempts FROM os_agent_runs").bind().first():null;
   const snapshots=Object.fromEntries(sources.map(s=>[s,{state:'not_connected'}]));
   if(await table(db,'os_reporting_snapshots')){
-   const records=await db.prepare('SELECT source,observed_at,payload FROM os_reporting_snapshots').bind().all();
+   const {results:records}=await db.prepare('SELECT source,observed_at,payload FROM os_reporting_snapshots').bind().all();
    for(const r of records){
     if(!sources.includes(r.source)||!Number.isSafeInteger(r.observed_at)||r.observed_at>now+60||typeof r.payload!=='string'||r.payload.length>200000)continue;
     try{const data=validateSnapshot(r.source,JSON.parse(r.payload));if(data)snapshots[r.source]={state:now-r.observed_at>3600?'stale_snapshot':'snapshot',observedAt:r.observed_at,...data};}catch{}
