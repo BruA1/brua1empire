@@ -16,14 +16,14 @@ export async function systemHealth(request,env,now=Math.floor(Date.now()/1000)){
  const db=env.COMMAND_DB;
  try{
   const commandCounts=Object.fromEntries(states.map(s=>[s,0]));
-  const {results}=await db.prepare('SELECT status,COUNT(*) AS n FROM os_commands GROUP BY status').all();
+  const {results}=await db.prepare('SELECT status,COUNT(*) AS n FROM os_commands GROUP BY status').bind().all();
   for(const row of results)if(states.includes(row.status))commandCounts[row.status]=row.n;
-  const pending=await db.prepare('SELECT COUNT(*) AS n FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision WHERE d.id IS NULL').first();
+  const pending=await db.prepare('SELECT COUNT(*) AS n FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision WHERE d.id IS NULL').bind().first();
   const runtime=await table(db,'os_agent_runs');
-  const last=runtime?await db.prepare("SELECT MAX(updated_at) AS lastRun, COUNT(*) AS attempts FROM os_agent_runs").first():null;
+  const last=runtime?await db.prepare("SELECT MAX(updated_at) AS lastRun, COUNT(*) AS attempts FROM os_agent_runs").bind().first():null;
   const snapshots=Object.fromEntries(sources.map(s=>[s,{state:'not_connected'}]));
   if(await table(db,'os_reporting_snapshots')){
-   const records=await db.prepare('SELECT source,observed_at,payload FROM os_reporting_snapshots').all();
+   const records=await db.prepare('SELECT source,observed_at,payload FROM os_reporting_snapshots').bind().all();
    for(const r of records){
     if(!sources.includes(r.source)||!Number.isSafeInteger(r.observed_at)||r.observed_at>now+60||typeof r.payload!=='string'||r.payload.length>200000)continue;
     try{const data=validateSnapshot(r.source,JSON.parse(r.payload));if(data)snapshots[r.source]={state:now-r.observed_at>3600?'stale_snapshot':'snapshot',observedAt:r.observed_at,...data};}catch{}
