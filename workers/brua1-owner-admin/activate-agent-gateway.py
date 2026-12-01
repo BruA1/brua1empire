@@ -90,9 +90,9 @@ def main():
     # Additive reporting/quota tables only; no changes to existing commands or decisions.
     schema=(pathlib.Path(__file__).resolve().parent/"reporting-schema.sql").read_text()
     query(qa_db,schema)
-    require(len(query(qa_db,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('os_reporting_snapshots','os_ai_daily_usage')"))==2,"QA reporting schema unavailable")
+    require(len(query(qa_db,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('os_reporting_snapshots','os_ai_daily_usage','os_brain_snapshot')"))==3,"QA reporting schema unavailable")
     query(prod_db,schema)
-    require(len(query(prod_db,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('os_reporting_snapshots','os_ai_daily_usage')"))==2,"Production reporting schema unavailable")
+    require(len(query(prod_db,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('os_reporting_snapshots','os_ai_daily_usage','os_brain_snapshot')"))==3,"Production reporting schema unavailable")
     print("PASS: additive reporting and quota tables verified; no model calls or reporting data fabricated")
     sub=api("/workers/subdomain")["subdomain"]
     require(re.fullmatch(r"[a-z0-9-]+",sub),"Invalid account hostname")
