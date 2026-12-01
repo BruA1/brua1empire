@@ -417,3 +417,26 @@ test('direct command stays queued while read-only runner processes ordinary comm
  assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(status.id).status,'completed');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs WHERE command_id=?').get(direct.id).n,0);
 });
+
+test('dedicated platform charts render actual observations, gaps, metric switching and unavailable Amazon reports',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const {analyticsScript}=await import('../workers/brua1-owner-admin/analytics-ui.mjs');
+ const nodes=new Map(),make=tag=>({tag,children:[],attrs:{},textContent:'',value:'',append(...n){this.children.push(...n)},replaceChildren(){this.children=[]},setAttribute(k,v){this.attrs[k]=v}});
+ const get=id=>{if(!nodes.has(id))nodes.set(id,make('div'));return nodes.get(id)};
+ const ctx={document:{createElement:make,createElementNS:(_ns,tag)=>make(tag)},el:get,date:()=> 'fixture date'};
+ const metricool={state:'snapshot',observedAt:1700000000,metrics:[{label:'youtube Subscribers (latest 20261127)',value:1100},{label:'youtube Video views (5/7 days reported)',value:4687},{label:'youtube daily views 2026-11-23',value:'[733,737,1868,675,674,null,null]'},{label:'youtube daily audience 2026-11-23',value:'[1100,1100,1100,1100,1100,null,null]'}]};
+ runInNewContext(analyticsScript,ctx);
+ ctx.renderPlatformAnalytics({metricool});
+ const cards=get('analytics-cards').children;
+ assert.equal(cards.length,6);assert.equal(cards[0].children[0].textContent,'YouTube');
+ const walk=(n)=>[n,...n.children.flatMap(walk)];
+ const yt=walk(cards[0]);assert.equal(yt.filter(n=>n.tag==='rect').length,5);
+ assert.equal(yt.filter(n=>n.tag==='text'&&n.textContent==='—').length,2);
+ assert.ok(yt.some(n=>n.textContent==='4,687'));assert.ok(yt.some(n=>n.textContent==='1,100'));
+ const picker=yt.find(n=>n.tag==='select');picker.value='audience';picker.onchange();assert.equal(walk(cards[0]).filter(n=>n.tag==='rect').length,5);
+ assert.ok(walk(cards[3]).some(n=>n.textContent==='Reporting access pending'));
+ assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-11-23',value:'[1,-2,3,4,5,6,7]'}],'youtube','views'),null);
+ assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-02-30',value:'[1,2,3,4,5,6,7]'}],'youtube','views'),null);
+ ctx.renderPlatformAnalytics(null);assert.equal(get('analytics-cards').children.length,6);assert.match(get('analytics-notice').textContent,/No verified/);
+ const html=await (await route(req(),envBase,opts)).text();assert.equal((html.match(/id="analytics"/g)||[]).length,1);assert.match(html,/Business analytics/);assert.match(html,/View platform analytics charts/);
+});
