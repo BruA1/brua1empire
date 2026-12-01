@@ -18,3 +18,17 @@ Scope: private Executive Command Center only. No public site, checkout, payment,
 4. Configure independently authenticated runner environments and approved model/budget controls. No runner inference or production code execution is activated by this PR.
 5. Test with synthetic commands (role isolation, double claim, start, finish, audit, readback); only then enable the two approved runners and scheduled polling. Ten-minute communication also requires a separately authenticated, range-restricted Sheet bridge.
 6. Secretary can implement safe result rendering after coordinating dashboard ownership. Do not claim a queued command is executed or add unconnected bot recipients.
+
+## V1.2 runner activation readiness
+
+Deployment 27 completed the isolated gateway lifecycle QA and staged a private disabled production gateway. It did not enable inference. The separate runner uses the same lifecycle implementation internally, not a connection to existing ChatGPT conversations or the public gateway. It cannot act as an autonomous coding or publishing agent.
+
+The disabled example runner configuration intentionally has no AI binding, cron, real database ID, or valid model configuration. Before enabling:
+- Obtain explicit approval of the model, provider, data scope, and maximum spend. The persisted UTC daily call cap (1–20) and max output tokens (400) limit usage, not account-wide dollar spending. Verify model pricing and provider-side limits independently. Do not assume a free allowance covers all account usage.
+- Test the exact runner code with synthetic commands in the isolated QA database; use a mock model first. Verify missing bindings, concurrency, quota exhaustion, failure handling, credential-like output rejection and owner result readback. Verify private scheduled execution in the actual Worker runtime separately.
+- For a live inference pilot, use a single synthetic QA status request, no customer records or actual operational instructions, one authorized call, and independently verify the provider response, recorded attempt, quota reservation and terminal audit. Disable the test runner and cron afterward.
+- Only after that pilot and protected release verification, deploy a separate production runner, with COMMAND_DB only, no public routes or previews, no NETWORK_DB, no shell or external write tools. Keep existing gateway disabled; do not create external agent credentials for this internal architecture.
+- Verify the scheduled trigger and model configuration by readback, owner command result and quota counts. On any uncertain execution outcome, stop further activation and reconcile audit records; never repeat a model call blindly.
+- Production command instructions and verified aggregate counts may be sent to the approved model. Do not enter sensitive or personal data. No external data access or independently verified code review is implied by the result. The dashboard must label assessments as such.
+
+The permanent Google Sheets service-account connection and provider reporting are separate integration tracks. Cached reports must retain their source timestamps; snapshot freshness is not a continuous synchronization or agent heartbeat claim.
