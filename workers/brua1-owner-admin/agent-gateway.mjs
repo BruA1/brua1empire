@@ -44,11 +44,16 @@ export async function agentRoute(request,env,{now=Math.floor(Date.now()/1000)}={
   // Never automatically repeat an execution with an unknown outcome.
   await db.prepare("UPDATE os_agent_runs SET status='blocked',result='Lease expired during execution; review before retry.',updated_at=? WHERE recipient=? AND status='in_progress' AND lease_until<=?").bind(now,recipient,now).run();
   await db.prepare("UPDATE os_agent_runs SET status='failed',result='Claim retry limit reached; owner review required.',updated_at=? WHERE recipient=? AND status='claimed' AND lease_until<=? AND attempts>=3").bind(now,recipient,now).run();
+  // Direct executive commands require a separate authorized agent handoff.
+  // The current gateway/read-only runner must never claim them as status reports.
+  const info=await db.prepare('PRAGMA table_info(os_commands)').bind().all();
+  const standardOnly=info.results.some(x=>x.name==='direct_command')?' AND c.direct_command=0':'';
   const token=opaque(),hash=await digest(token),until=now+leaseSeconds;
   // One active lease per role. A single atomic SQLite statement prevents competing claims.
   const claimed=await db.prepare(`INSERT INTO os_agent_runs(command_id,recipient,status,lease_hash,lease_until,attempts,result,updated_at)
    SELECT c.id,c.recipient,'claimed',?,?,1,NULL,? FROM os_commands c LEFT JOIN os_agent_runs r ON r.command_id=c.id
    WHERE c.recipient=? AND ((c.status='queued' AND r.command_id IS NULL) OR (r.status='claimed' AND r.lease_until<=? AND r.attempts<3))
+   ${standardOnly}
    AND NOT EXISTS(SELECT 1 FROM os_agent_runs active WHERE active.recipient=c.recipient AND active.status IN ('claimed','in_progress') AND active.lease_until>?)
    ORDER BY c.created_at,c.id LIMIT 1
    ON CONFLICT(command_id) DO UPDATE SET status='claimed',lease_hash=excluded.lease_hash,lease_until=excluded.lease_until,attempts=os_agent_runs.attempts+1,result=NULL,updated_at=excluded.updated_at
