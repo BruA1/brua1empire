@@ -1,0 +1,58 @@
+// Render only authenticated, bounded aggregate snapshots. No external scripts, tracking, or provider writes.
+export const analyticsStyle = '.analytics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px;margin-top:16px}.analytics-card{min-width:0;border:1px solid var(--line);border-radius:12px;background:#11151d;padding:16px}.analytics-card h3{margin:0 0 8px}.analytics-total{font-size:28px;font-weight:750;font-variant-numeric:tabular-nums;color:var(--ink)}.analytics-graph{width:100%;height:auto;display:block;margin:10px 0}.analytics-card .status-label{margin-bottom:8px}.analytics-metrics{display:grid;gap:8px;margin:12px 0}.analytics-metric{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:8px}.analytics-metric span{color:var(--muted);overflow-wrap:anywhere}.analytics-metric strong{text-align:right;white-space:nowrap}.analytics-card details{margin-top:12px}.analytics-card table{min-width:0;font-size:13px}.analytics-card td,.analytics-card th{padding:6px}.analytics-card a{color:var(--gold)}';
+export const analyticsMarkup = '<section class="panel" id="analytics" aria-labelledby="analytics-title"><h2 id="analytics-title">Business analytics</h2><p>Audience growth, daily performance and commercial reporting by platform.</p><button type="button" id="analytics-refresh">Refresh recorded analytics</button><p id="analytics-notice" role="status" aria-live="polite">Checking reporting snapshots…</p><div id="analytics-cards" class="analytics-grid"></div></section>';
+export const analyticsScript = String.raw`
+const analyticsPlatforms=[
+ {key:'youtube',name:'YouTube',color:'#ff6868',audience:'Subscribers',view:'Video views',url:'https://studio.youtube.com/'},
+ {key:'facebook',name:'Facebook',color:'#69a7ff',audience:'Followers',view:'Reels views',url:'https://www.facebook.com/'},
+ {key:'tiktok',name:'TikTok',color:'#68ddcf',audience:'Followers',view:'Video views',url:'https://www.tiktok.com/'},
+ {key:'amazon_associates',name:'Amazon Associates',color:'#e7b75b',view:'Commissions',url:'https://affiliate-program.amazon.com/'},
+ {key:'amazon_storefront',name:'Amazon Influencer storefront',color:'#e7b75b',view:'Onsite commissions',url:'https://affiliate-program.amazon.com/'},
+ {key:'amazon_kdp',name:'Amazon KDP',color:'#e7b75b',view:'Royalties',url:'https://kdpreports.amazon.com/'}
+];
+function analyticsNode(tag,content,cls){const p=document.createElement(tag);if(content!==undefined)p.textContent=String(content);if(cls)p.className=cls;return p}
+function analyticsValue(v){return typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US'):typeof v==='string'?v:'Unavailable'}
+function analyticsSeries(metrics,key,kind){
+ const found=metrics.filter(m=>typeof m?.label==='string'&&m.label.startsWith(key+' daily '+kind+' '));
+ if(found.length!==1)return null;
+ const label=found[0].label,start=label.slice((key+' daily '+kind+' ').length);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||typeof found[0].value!=='string')return null;
+ try{const values=JSON.parse(found[0].value),d=new Date(start+'T00:00:00Z');if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==start||!Array.isArray(values)||values.length!==7||values.some(v=>v!==null&&(!Number.isFinite(v)||v<0)))return null;return {values,days:values.map((_,i)=>new Date(d.getTime()+i*86400000).toISOString().slice(0,10))}}catch{return null}
+}
+function analyticsGraph(series,color,title){
+ const wrap=analyticsNode('div');const observations=series.values.filter(v=>v!==null);
+ if(!observations.length){wrap.append(analyticsNode('p','No reported daily values.'));return wrap}
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 336 160');svg.setAttribute('class','analytics-graph');svg.setAttribute('role','img');svg.setAttribute('aria-label',title+'; '+observations.length+' of 7 days reported. Missing days are gaps.');
+ const node=(name,attrs,txt)=>{const el=document.createElementNS(ns,name);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(txt!==undefined)el.textContent=txt;return el};
+ const max=Math.max(1,...observations),base=126;
+ svg.append(node('line',{x1:8,y1:base,x2:328,y2:base,stroke:'#596373'}));
+ series.values.forEach((v,i)=>{const x=14+i*45,center=x+14; if(v===null){svg.append(node('text',{x:center,y:115,fill:'#a6adb9','font-size':15,'text-anchor':'middle'},'—'))}else{const h=v/max*98;const rect=node('rect',{x,y:base-Math.max(h,2),width:28,height:Math.max(h,2),rx:3,fill:color});rect.append(node('title',{},series.days[i]+': '+analyticsValue(v)));svg.append(rect);svg.append(node('text',{x:center,y:Math.max(14,base-Math.max(h,2)-5),fill:'#f4f4f5','font-size':10,'text-anchor':'middle'},analyticsValue(v)))}svg.append(node('text',{x:center,y:144,fill:'#a6adb9','font-size':10,'text-anchor':'middle'},series.days[i].slice(5)))});
+ wrap.append(svg,analyticsNode('p',observations.length+' of 7 days reported · — = unavailable'));
+ const details=analyticsNode('details'),summary=analyticsNode('summary','View daily numbers'),table=analyticsNode('table'),head=analyticsNode('tr');head.append(analyticsNode('th','Date'),analyticsNode('th',title));table.append(head);
+ series.values.forEach((v,i)=>{const tr=analyticsNode('tr');tr.append(analyticsNode('td',series.days[i]),analyticsNode('td',v===null?'Unavailable':analyticsValue(v)));table.append(tr)});details.append(summary,table);wrap.append(details);return wrap
+}
+function renderPlatformAnalytics(snapshots){
+ const container=el('analytics-cards'),notice=el('analytics-notice');container.replaceChildren();
+ const snapshot=snapshots?.metricool,valid=snapshot&&['snapshot','stale_snapshot'].includes(snapshot.state)&&Array.isArray(snapshot.metrics);
+ const metrics=valid?snapshot.metrics:[];
+ notice.textContent=valid?(snapshot.state==='stale_snapshot'?'Stale snapshot':'Recorded snapshot')+' · '+date(snapshot.observedAt)+' CT. Social reporting period and coverage appear on each card. Not a real-time feed.':'No verified social analytics snapshot available.';
+ for(const p of analyticsPlatforms){
+  const card=analyticsNode('article',undefined,'analytics-card');card.append(analyticsNode('h3',p.name));
+  const relevant=metrics.filter(m=>typeof m?.label==='string'&&m.label.startsWith(p.key+' ')&&!m.label.startsWith(p.key+' daily '));
+  const isSocial=!!p.audience,series=analyticsSeries(metrics,p.key,'views'),audienceSeries=analyticsSeries(metrics,p.key,'audience');
+  const audience=relevant.find(m=>m.label.startsWith(p.key+' '+p.audience+' ('));
+  if(!isSocial){card.append(analyticsNode('p','Reporting access pending','status-label'),analyticsNode('p','No verified earnings or sales report is connected. No zero or estimated values shown.'))}
+  else if(!relevant.length){card.append(analyticsNode('p','No verified data available','status-label'))}
+  else{
+   card.append(analyticsNode('p',snapshot.state==='stale_snapshot'?'Stale recorded analytics':'Recorded analytics','status-label'));
+   if(audience){card.append(analyticsNode('div',analyticsValue(audience.value),'analytics-total'),analyticsNode('p',audience.label.slice(p.key.length+1)))}
+   const controls=analyticsNode('label','Chart metric'),select=analyticsNode('select'),viewOption=analyticsNode('option',p.view),audOption=analyticsNode('option',p.audience);viewOption.value='views';audOption.value='audience';select.append(viewOption,audOption);controls.append(select);card.append(controls);
+   const chart=analyticsNode('div');card.append(chart);
+   const draw=()=>{chart.replaceChildren();const chosen=select.value==='audience'?audienceSeries:series;const label=select.value==='audience'?p.audience:p.view;chart.append(chosen?analyticsGraph(chosen,p.color,label):analyticsNode('p','Daily '+label.toLowerCase()+' series not available. Summary metrics below.'))};select.value='views';select.onchange=draw;draw();
+   const list=analyticsNode('div',undefined,'analytics-metrics');for(const m of relevant){if(m===audience)continue;const item=analyticsNode('div',undefined,'analytics-metric');item.append(analyticsNode('span',m.label.slice(p.key.length+1)),analyticsNode('strong',analyticsValue(m.value)));list.append(item)}card.append(list)
+  }
+  const link=analyticsNode('a','Open '+p.name+' reporting');link.href=p.url;link.target='_blank';link.rel='noopener noreferrer';card.append(link);container.append(card)
+ }
+}
+`;
