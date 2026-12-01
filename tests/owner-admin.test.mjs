@@ -382,3 +382,38 @@ test('model text resembling credentials is blocked instead of recorded',async t=
  assert.equal(c.status,'blocked');
  assert.equal(db.prepare('SELECT result FROM os_agent_runs WHERE command_id=?').get(c.id).result,'Model response could not be safely recorded; owner review required.');
 });
+
+const directSchema=await readFile(new URL('../workers/brua1-owner-admin/direct-command-schema.sql',import.meta.url),'utf8');
+test('direct command is owner-only, distinct, audited, idempotent and backward compatible',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const old=sample();const original=await (await route(submit(old),env,opts)).json();
+ const body={...sample(),action:'direct_command',instructions:'Coordinate with Website Admin. Review pending tasks and report blockers.'};
+ assert.equal((await route(submit(body),env,opts)).status,503);
+ db.exec(directSchema);
+ assert.equal((await route(submit(body,'https://admin.brua1.com',''),env,opts)).status,403);
+ assert.equal((await route(submit(body,'https://other.example'),env,opts)).status,403);
+ const result=await route(submit(body),env,opts);assert.equal(result.status,202);
+ const created=await result.json();assert.equal(created.status,'queued');
+ assert.deepEqual(await (await route(submit(body),env,opts)).json(),created);
+ assert.equal((await route(submit({...body,action:'status_report'}),env,opts)).status,409);
+ const direct=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(direct.action,'direct_command');assert.equal(direct.instructions,body.instructions);assert.equal(direct.attempts,0);
+ const previous=await (await route(req('/api/commands/'+original.id),env,opts)).json();
+ assert.equal(previous.action,old.action);assert.equal(previous.status,'queued');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_command_events').get().n,2);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs').get().n,0);
+ assert.equal(db.prepare('SELECT direct_command FROM os_commands WHERE id=?').get(created.id).direct_command,1);
+ assert.match(await (await route(req(),env,opts)).text(),/<option value="direct_command">Direct command<\/option>/);
+});
+test('direct command stays queued while read-only runner processes ordinary commands',async t=>{
+ const {db,env}=consolidatedFixture(t);db.exec(directSchema);
+ const direct=await (await route(submit({...sample(),action:'direct_command'}),env,opts)).json();
+ const status=await (await route(submit({...sample(),action:'status_report'}),env,opts)).json();
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;return {response:'Synthetic read-only assessment.'}}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'2',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await runScheduledAgents(ready,{now});
+ assert.equal(calls,1);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(direct.id).status,'queued');
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(status.id).status,'completed');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs WHERE command_id=?').get(direct.id).n,0);
+});
