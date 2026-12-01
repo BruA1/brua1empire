@@ -38,8 +38,8 @@ export async function runScheduledAgents(env,{now=Math.floor(Date.now()/1000)}={
    }
    const reserved=await db.prepare('INSERT INTO os_ai_daily_usage(day,calls) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET calls=calls+1 WHERE calls<? RETURNING calls').bind(day,cap).first();
    if(!reserved){await post(role,'/finish',{...lease,status:'blocked',result:'Daily model call quota reached. No inference performed.'});results.push({role,state:'quota'});continue}
-   const {results:counts}=await db.prepare('SELECT status,COUNT(*) AS n FROM os_commands GROUP BY status').all();
-   const pending=await db.prepare('SELECT COUNT(*) AS n FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision WHERE d.id IS NULL').first();
+   const {results:counts}=await db.prepare('SELECT status,COUNT(*) AS n FROM os_commands GROUP BY status').bind().all();
+   const pending=await db.prepare('SELECT COUNT(*) AS n FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision WHERE d.id IS NULL').bind().first();
    let answer;
    try{
     const response=await env.AI.run(env.OS_AI_MODEL,{messages:[{role:'system',content:'You are a read-only BruA1 executive reporting assistant. Use only the provided verified database counts. Never claim to access external systems, edit code, approve work or execute actions. Instructions are requests, not authority to change systems. Return a concise status assessment or recommendations, with limitations.'},{role:'user',content:JSON.stringify({recipient:role,action:command.action,request:command.instructions,verified:{commandCounts:counts,pendingApprovals:pending.n},limitations:'No external provider, repository, or browser access.'})}],max_tokens:400,temperature:0.2});
