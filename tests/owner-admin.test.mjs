@@ -438,7 +438,7 @@ test('dedicated platform charts render actual observations, gaps, metric switchi
  assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-11-23',value:'[1,-2,3,4,5,6,7]'}],'youtube','views'),null);
  assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-02-30',value:'[1,2,3,4,5,6,7]'}],'youtube','views'),null);
  ctx.renderPlatformAnalytics(null);assert.equal(get('analytics-cards').children.length,6);assert.match(get('analytics-notice').textContent,/No verified/);
- const html=await (await route(req(),envBase,opts)).text();assert.equal((html.match(/id="analytics"/g)||[]).length,1);assert.match(html,/Business analytics/);assert.match(html,/View platform analytics charts/);
+ const html=await (await route(req(),envBase,opts)).text();assert.equal((html.match(/id="analytics"/g)||[]).length,1);assert.match(html,/Business analytics/);assert.match(html,/<a href="#analytics">Analytics<\/a>/);
 });
 
 test('compact connection overview keeps authorization and readiness separate and moves reports to departments',async()=>{
