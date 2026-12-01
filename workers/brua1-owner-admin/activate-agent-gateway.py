@@ -106,6 +106,27 @@ def main():
             check_bindings(name,db,"false",origin,{})
             state=api("/workers/scripts/"+name+"/subdomain")
             require(state.get("enabled") is False and state.get("previews_enabled") is not True,"Existing gateway exposed; inspect before retry")
+    # Additive direct-command metadata. The existing QA and production identities
+    # and disabled gateway checks above must pass before any schema write.
+    migration=(pathlib.Path(__file__).resolve().parent/"direct-command-schema.sql").read_text()
+    old_columns=["id","request_id","recipient","action","instructions","status","created_at","updated_at"]
+    for ident in (qa_db,prod_db):
+        columns=query(ident,"PRAGMA table_info(os_commands)")
+        keys=[c["name"] for c in columns]
+        require(keys in (old_columns,old_columns+["direct_command"]),"Unexpected command schema")
+        before=query(ident,"SELECT COUNT(*) AS n FROM os_commands")[0]["n"]
+        if keys==old_columns:
+            require("brua1-os-agent-runner" not in names,"Runner already exists; inspect migration safety")
+            query(ident,migration)
+        cols=query(ident,"PRAGMA table_info(os_commands)")
+        require([c["name"] for c in cols]==old_columns+["direct_command"],"Direct command flag absent")
+        flag=cols[-1]
+        require(flag["type"]=="INTEGER" and flag["notnull"]==1 and str(flag["dflt_value"])=="0","Direct command flag mismatch")
+        stored=query(ident,"SELECT sql FROM sqlite_master WHERE type='table' AND name='os_commands'")[0]["sql"]
+        require("CHECK(direct_command IN (0,1) AND (direct_command=0 OR action='status_report'))" in stored,"Direct command constraint missing")
+        require(query(ident,"SELECT COUNT(*) AS n FROM os_commands")[0]["n"]>=before,"Existing command count decreased")
+        require(not query(ident,"PRAGMA foreign_key_check"),"Command foreign key check failed")
+        print("PASS: additive direct-command schema verified")
     if prod in names:
         print("PASS: existing isolated disabled production gateway verified; no overwrite")
         return
