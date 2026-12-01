@@ -332,3 +332,53 @@ test('approval pages retain global counts and urgent requests are prioritized',a
  assert.equal(a.total,108);assert.equal(b.pendingTotal,108);assert.equal(a.approvals[0].id,'intake-qa-urgent');assert.equal(b.approvals.length,8);assert.equal(b.integrationApprovals.length,4);
  assert.equal((await route(req('/api/approvals?page=0'),env,opts)).status,400);
 });
+
+test('runner rejects missing model binding, unsafe configuration and any membership binding before claiming',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const body=sample();await route(submit(body),env,opts);
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;throw Error('must not invoke')}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ for(const change of [{AI:undefined},{NETWORK_DB:{}},{OS_AGENTS_ENABLED:'false'},{OS_AI_MODEL:'https://untrusted.example'},{OS_AI_DAILY_CALLS:'0'},{OS_AI_DAILY_CALLS:'21'},{OS_AI_DAILY_CALLS:'1.5'},{AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev/path'}]){
+  assert.equal((await runScheduledAgents({...ready,...change},{now})).state,'disabled');
+ }
+ assert.equal(calls,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_ai_daily_usage').get().n,0);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE request_id=?').get(body.requestId).status,'queued');
+});
+test('runner records model failures without retrying or exposing provider errors',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const body={...sample(),action:'status_report'};await route(submit(body),env,opts);
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;throw Error('Synthetic private provider failure')}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'2',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await runScheduledAgents(ready,{now});await runScheduledAgents(ready,{now});
+ assert.equal(calls,1);
+ const c=db.prepare('SELECT id,status FROM os_commands WHERE request_id=?').get(body.requestId);
+ assert.equal(c.status,'failed');
+ const run=db.prepare('SELECT result,attempts FROM os_agent_runs WHERE command_id=?').get(c.id);
+ assert.equal(run.result,'Model response unavailable; no action performed.');assert.equal(run.attempts,1);
+ assert.equal(db.prepare('SELECT calls FROM os_ai_daily_usage').get().calls,1);
+});
+test('two simultaneous runners share one persistent model quota; results are readable by owner',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ for(const recipient of ['boss','website_admin'])await route(submit({...sample(),recipient,action:'status_report'}),env,opts);
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;return {response:'Synthetic read-only assessment.'}}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await Promise.all([runScheduledAgents(ready,{now}),runScheduledAgents(ready,{now})]);
+ assert.equal(calls,1);assert.equal(db.prepare('SELECT calls FROM os_ai_daily_usage').get().calls,1);
+ const c=db.prepare("SELECT id FROM os_commands WHERE status='completed'").all();
+ assert.equal(c.length,1);
+ const response=await route(req('/api/commands/'+c[0].id),env,opts);
+ assert.equal(response.status,200);
+ const result=await response.json();
+ assert.equal(result.status,'completed');assert.match(result.result,/Read-only AI assessment; no external action performed/);
+ assert.ok(!JSON.stringify(result).includes('lease_hash'));
+});
+test('model text resembling credentials is blocked instead of recorded',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const body={...sample(),action:'status_report'};await route(submit(body),env,opts);
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>({response:'password: synthetic-fixture'})},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await runScheduledAgents(ready,{now});
+ const c=db.prepare('SELECT id,status FROM os_commands WHERE request_id=?').get(body.requestId);
+ assert.equal(c.status,'blocked');
+ assert.equal(db.prepare('SELECT result FROM os_agent_runs WHERE command_id=?').get(c.id).result,'Model response could not be safely recorded; owner review required.');
+});
