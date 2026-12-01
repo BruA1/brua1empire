@@ -51,17 +51,35 @@ export function projectBrain(data){
   return {key:s.key,label:s.label,source:s.tab,range:"A1:"+s.end,observed:entries.length,displayLimit:100,rangeLimit:bound,columns:s.cols.map(j=>s.expected[j]),statusCounts:counts,rows:entries.slice(-100).reverse().map(({r,row})=>({row,values:s.cols.map(j=>clean(r[j]))}))};
  });
 }
+async function cachedBrain(env){
+ try{
+  if(!env.COMMAND_DB||env.COMMAND_DB===env.NETWORK_DB)return null;
+  const r=await env.COMMAND_DB.prepare("SELECT observed_at,payload FROM os_brain_snapshot WHERE singleton=1").bind().first();
+  const now=Math.floor(Date.now()/1000);
+  if(!r||!Number.isSafeInteger(r.observed_at)||r.observed_at<=0||r.observed_at>now+60||typeof r.payload!=="string"||r.payload.length>900000)return null;
+  const rows=JSON.parse(r.payload);
+  if(!Array.isArray(rows)||rows.length!==SOURCES.length)return null;
+  const cleanSafe=v=>typeof v==="string"&&v===clean(v)&&!/(?:Bearer\s+\S+|-----BEGIN |sk-[A-Za-z0-9_-]{16,}|(?:password|secret|token|api[_ -]?key)\s*[:=])/i.test(v);
+  for(let i=0;i<SOURCES.length;i++){
+   const s=SOURCES[i],d=rows[i],bound=Number(s.end.match(/\d+$/)[0]),columns=s.cols.map(j=>s.expected[j]);
+   if(!d||d.key!==s.key||d.label!==s.label||d.source!==s.tab||d.range!=="A1:"+s.end||d.rangeLimit!==bound||d.displayLimit!==100||JSON.stringify(d.columns)!==JSON.stringify(columns)||!Number.isSafeInteger(d.observed)||d.observed<0||d.observed>bound-s.header-1||!Array.isArray(d.rows)||d.rows.length!==Math.min(d.observed,100))return null;
+   if(d.rows.some(x=>!x||!Number.isSafeInteger(x.row)||x.row<s.header+2||x.row>bound||!Array.isArray(x.values)||x.values.length!==columns.length||x.values.some(v=>!cleanSafe(v))))return null;
+   if(!d.statusCounts||typeof d.statusCounts!=="object"||Array.isArray(d.statusCounts)||Object.entries(d.statusCounts).some(([k,n])=>!cleanSafe(k)||k.length>120||!Number.isSafeInteger(n)||n<1)||Object.values(d.statusCounts).reduce((a,b)=>a+b,0)!==(s.status===null?0:d.observed))return null;
+  }
+  return {status:200,data:{readAt:r.observed_at,mode:"snapshot",stale:now-r.observed_at>3600,scope:"Recorded bounded Central Brain projection; not live synchronization or an authorization source.",sources:rows}};
+ }catch{return null;}
+}
 export async function centralBrain(request,env,{fetcher=fetch,tokenProvider=serviceToken}={}){
  const url=new URL(request.url);
  if(request.method!=="GET")return {status:405,data:{error:"Read-only feed"}};
  if(url.search||request.headers.get("Sec-Fetch-Site")==="cross-site")return {status:403,data:{error:"Request not allowed"}};
- if(env.OS_BRAIN_ENABLED!=="true"||typeof env.OS_BRAIN_SHEET_ID!=="string"||!/^[-_A-Za-z0-9]{20,120}$/.test(env.OS_BRAIN_SHEET_ID)||typeof env.OS_BRAIN_SERVICE_ACCOUNT!=="string")return {status:503,data:{error:"Central Brain not configured"}};
+ if(env.OS_BRAIN_ENABLED!=="true"||typeof env.OS_BRAIN_SHEET_ID!=="string"||!/^[-_A-Za-z0-9]{20,120}$/.test(env.OS_BRAIN_SHEET_ID)||typeof env.OS_BRAIN_SERVICE_ACCOUNT!=="string")return await cachedBrain(env)??{status:503,data:{error:"Central Brain not configured"}};
  try{
   const token=await tokenProvider(env.OS_BRAIN_SERVICE_ACCOUNT,fetcher);
   const target=new URL("https://sheets.googleapis.com/v4/spreadsheets/"+encodeURIComponent(env.OS_BRAIN_SHEET_ID)+"/values:batchGet");
   target.searchParams.set("valueRenderOption","FORMATTED_VALUE");target.searchParams.set("majorDimension","ROWS");
   for(const s of SOURCES)target.searchParams.append("ranges","'"+s.tab+"'!A1:"+s.end);
   const data=await fetchJson(fetcher,target.toString(),{method:"GET",headers:{Authorization:"Bearer "+token,Accept:"application/json"}});
-  return {status:200,data:{readAt:Math.floor(Date.now()/1000),scope:"Read-only bounded operational records; not a global queue or authorization source.",sources:projectBrain(data)}};
- }catch{return {status:503,data:{error:"Central Brain read unavailable or schema changed"}};}
+  return {status:200,data:{readAt:Math.floor(Date.now()/1000),mode:"live",scope:"Read-only bounded operational records; not a global queue or authorization source.",sources:projectBrain(data)}};
+ }catch{return await cachedBrain(env)??{status:503,data:{error:"Central Brain read unavailable or schema changed"}};}
 }

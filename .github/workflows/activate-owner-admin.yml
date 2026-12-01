@@ -9,6 +9,11 @@ on:
       - 'workers/brua1-owner-admin/**'
       - 'tests/owner-admin.test.mjs'
   workflow_dispatch:
+    inputs:
+      retry_gateway:
+        description: Retry private gateway QA on the exact main revision
+        type: boolean
+        default: false
 permissions:
   contents: read
   pull-requests: read
@@ -59,7 +64,7 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && needs.verify.result == 'success' && ((needs.verify.outputs.protected_backend == 'true' && needs.release-authorization.result == 'success') || (needs.verify.outputs.protected_backend == 'false' && needs.release-authorization.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: website-production
-    timeout-minutes: 12
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,13 +81,13 @@ jobs:
           CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_API_TOKEN }}
         run: python3 scripts/activate-owner-admin.py
       - name: Stage isolated agent gateway (one-time release)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.retry_gateway == true
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
         run: |
-          if git diff --name-only HEAD^1 HEAD | grep -Fxq 'workers/brua1-owner-admin/activate-agent-gateway.py'; then
+          if [ "${{ inputs.retry_gateway }}" = "true" ] || git diff --name-only HEAD^1 HEAD | grep -Fxq 'workers/brua1-owner-admin/activate-agent-gateway.py'; then
             python3 workers/brua1-owner-admin/activate-agent-gateway.py
           else
             echo 'Gateway staging not requested in this revision.'

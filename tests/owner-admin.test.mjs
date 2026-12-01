@@ -277,3 +277,58 @@ test('existing owner commands stay readable before runtime migration; gateway fa
 });
 
 import './os-agent-transport.test.mjs';
+
+const reportingSchema=await readFile(new URL('../workers/brua1-owner-admin/reporting-schema.sql',import.meta.url),'utf8');
+const consolidatedApprovalsSchema=await readFile(new URL('../workers/brua1-owner-admin/approval-schema.sql',import.meta.url),'utf8');
+const {runGatewayQA}=await import('../workers/brua1-owner-admin/gateway-qa.mjs');
+const {runScheduledAgents}=await import('../workers/brua1-owner-admin/agent-runner.mjs');
+const {projectBrain}=await import('../workers/brua1-owner-admin/central-brain.mjs');
+function consolidatedFixture(t){
+ const {db,env}=commandFixture(t);db.exec(consolidatedApprovalsSchema);db.exec(reportingSchema);db.exec(reportingSchema);
+ return {db,env};
+}
+test('unified system health is owner-only, reports counts and labels stale snapshots without inventing provider data',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ await route(submit(sample()),env,opts);
+ db.prepare('INSERT INTO os_reporting_snapshots VALUES(?,?,?)').run('metricool',now-7200,JSON.stringify({scope:'Synthetic fixture, not live',metrics:[{label:'Scheduled videos',value:6}]}));
+ db.prepare('INSERT INTO os_reporting_snapshots VALUES(?,?,?)').run('paypal',now,JSON.stringify({scope:'Invalid',metrics:[{label:'password: fake',value:1}]}));
+ assert.equal((await route(req('/api/system-health',''),env,opts)).status,403);
+ assert.equal((await route(req('/api/system-health',valid,'POST'),env,opts)).status,405);
+ assert.equal((await route(req('/api/system-health?source=other'),env,opts)).status,403);
+ const x=await (await route(req('/api/system-health'),env,opts)).json();
+ assert.equal(x.commandCounts.queued,1);assert.equal(x.pendingApprovals,4);assert.equal(x.recordedRuns,0);
+ assert.equal(x.snapshots.metricool.state,'stale_snapshot');assert.equal(x.snapshots.metricool.metrics[0].value,6);
+ assert.equal(x.snapshots.paypal.state,'not_connected');
+});
+test('private real-runtime QA harness exercises isolated command lifecycle without network or inference',async t=>{
+ const {db,env}=consolidatedFixture(t),id=crypto.randomUUID();
+ db.exec("CREATE TABLE os_gateway_qa(id TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT)");
+ db.prepare("INSERT INTO os_gateway_qa(id,state) VALUES(?,'pending')").run(id);
+ db.prepare("INSERT INTO os_commands VALUES(?,?,?,?,?,'queued',?,?)").run(id,id,'boss','status_report','Synthetic private gateway verification',now,now);
+ const qa={COMMAND_DB:env.COMMAND_DB,OS_QA_ENABLED:'true',OS_QA_COMMAND_ID:id,OS_AGENTS_ENABLED:'false',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await Promise.all([runGatewayQA(qa),runGatewayQA(qa)]);
+ assert.equal(db.prepare('SELECT state FROM os_gateway_qa WHERE id=?').get(id).state,'passed');
+ assert.deepEqual(db.prepare('SELECT status FROM os_command_events WHERE command_id=? ORDER BY event_id').all(id).map(x=>x.status),['queued','claimed','in_progress','completed']);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_ai_daily_usage').get().n,0);
+});
+test('optional runner is disabled by default; explicit mock inference is bounded and never writes code',async t=>{
+ const {db,env}=consolidatedFixture(t);let calls=0;
+ const model={run:async(_model,body)=>{calls++;assert.equal(body.max_tokens,400);assert.match(body.messages[0].content,/read-only/);return {response:'Verified reporting assessment.'}}};
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:model,OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ const first={...sample(),action:'dashboard_fix'};await route(submit(first),env,opts);
+ const second={...sample(),recipient:'website_admin',action:'status_report'};await route(submit(second),env,opts);
+ assert.equal((await runScheduledAgents({...ready,OS_RUNNER_ENABLED:'false'})).state,'disabled');assert.equal(calls,0);
+ await runScheduledAgents(ready,{now});
+ assert.equal(calls,1);assert.equal(db.prepare("SELECT status FROM os_commands WHERE request_id=?").get(first.requestId).status,'approval_required');
+ assert.equal(db.prepare("SELECT status FROM os_commands WHERE request_id=?").get(second.requestId).status,'completed');
+ await route(submit({...sample(),action:'status_report'}),env,opts);await runScheduledAgents(ready,{now});assert.equal(calls,1);
+});
+test('approval pages retain global counts and urgent requests are prioritized',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const insert=db.prepare('INSERT INTO os_approval_requests VALUES(?,?,?,?,?)');
+ for(let i=0;i<103;i++)insert.run('fixture-'+i,'v1','Fixture','Review',now+i);
+ insert.run('intake-qa-urgent','v1','Urgent','Department: qa | Priority: urgent | Source: urgent | Requested action: Review | Evidence reference: fixture',1);
+ const a=await (await route(req('/api/approvals'),env,opts)).json();const b=await (await route(req('/api/approvals?page=2'),env,opts)).json();
+ assert.equal(a.total,108);assert.equal(b.pendingTotal,108);assert.equal(a.approvals[0].id,'intake-qa-urgent');assert.equal(b.approvals.length,8);assert.equal(b.integrationApprovals.length,4);
+ assert.equal((await route(req('/api/approvals?page=0'),env,opts)).status,400);
+});

@@ -47,11 +47,15 @@ def check_bindings(name,db,enabled,origin,pins):
     require(len(d)==1 and d[0]["type"]=="d1" and binding_id(d[0])==db,"Gateway database mismatch")
     values={b["name"]:b.get("text") for b in bindings if b["type"]=="plain_text"}
     require(values=={"OS_AGENTS_ENABLED":enabled,"AGENT_GATEWAY_ORIGIN":origin,**pins},"Gateway variable mismatch")
-def deploy(name,db,dbname,enabled,exposed,origin,pins):
+def deploy(name,db,dbname,enabled,exposed,origin,pins,qa_command=None):
     directory=pathlib.Path(__file__).resolve().parent
     config=directory/("wrangler."+name+".release.toml")
     require(not config.exists(),"Temporary config already exists")
-    text='name = '+json.dumps(name)+'\nmain = "agent-gateway.mjs"\ncompatibility_date = "2026-11-29"\nworkers_dev = '+str(exposed).lower()+'\npreview_urls = false\n'
+    entry="gateway-qa.mjs" if qa_command else "agent-gateway.mjs"
+    if qa_command:
+        pins={**pins,"OS_QA_ENABLED":"true","OS_QA_COMMAND_ID":qa_command}
+    text='name = '+json.dumps(name)+'\nmain = '+json.dumps(entry)+'\ncompatibility_date = "2026-11-29"\nworkers_dev = '+str(exposed).lower()+'\npreview_urls = false\n'
+    text+='\n[triggers]\ncrons = '+json.dumps(["* * * * *"] if qa_command else [])+'\n'
     text+='\n[vars]\n'
     for k,v in {"OS_AGENTS_ENABLED":enabled,"AGENT_GATEWAY_ORIGIN":origin,**pins}.items():text+=k+" = "+json.dumps(v)+"\n"
     text+='\n[[d1_databases]]\nbinding = "COMMAND_DB"\ndatabase_name = '+json.dumps(dbname)+'\ndatabase_id = '+json.dumps(db)+'\n'
@@ -83,6 +87,13 @@ def main():
     for ident,name in [(prod_db,"brua1-os-commands"),(qa_db,"brua1-os-runtime-qa")]:
         require(api("/d1/database/"+ident)["name"]==name,"Database name mismatch")
         require(len(query(ident,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('os_commands','os_agent_runs','os_command_events')"))==3,"Runtime schema missing")
+    # Additive reporting/quota tables only; no changes to existing commands or decisions.
+    schema=(pathlib.Path(__file__).resolve().parent/"reporting-schema.sql").read_text()
+    query(qa_db,schema)
+    require(len(query(qa_db,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('os_reporting_snapshots','os_ai_daily_usage','os_brain_snapshot')"))==3,"QA reporting schema unavailable")
+    query(prod_db,schema)
+    require(len(query(prod_db,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('os_reporting_snapshots','os_ai_daily_usage','os_brain_snapshot')"))==3,"Production reporting schema unavailable")
+    print("PASS: additive reporting and quota tables verified; no model calls or reporting data fabricated")
     sub=api("/workers/subdomain")["subdomain"]
     require(re.fullmatch(r"[a-z0-9-]+",sub),"Invalid account hostname")
     names={r["id"] for r in api("/workers/scripts")}
@@ -98,32 +109,38 @@ def main():
     if prod in names:
         print("PASS: existing isolated disabled production gateway verified; no overwrite")
         return
-    boss,admin=secrets.token_urlsafe(48),secrets.token_urlsafe(48)
-    pins={"AGENT_BOSS_SHA256":pin(boss),"AGENT_ADMIN_SHA256":pin(admin)}
+    # Retire only the known abandoned synthetic fixture from release #26.
+    # Preserve its command and append the blocked transition through the existing trigger.
+    prior="9be06f52-6636-4350-ae5a-10f069229d6e"
+    query(qa_db,"INSERT INTO os_agent_runs(command_id,recipient,status,lease_hash,lease_until,attempts,result,updated_at) SELECT id,recipient,'blocked',?,0,1,'Retired failed release 26 synthetic fixture',? FROM os_commands WHERE id=? AND recipient='boss' AND status='queued' AND instructions='Synthetic HTTP gateway verification' AND NOT EXISTS(SELECT 1 FROM os_agent_runs WHERE command_id=?)",(hashlib.sha256(prior.encode()).hexdigest(),int(time.time()),prior,prior))
+    query(qa_db,"CREATE TABLE IF NOT EXISTS os_gateway_qa(id TEXT PRIMARY KEY,state TEXT NOT NULL CHECK(state IN ('pending','running','passed','failed')),detail TEXT)")
+    # Existing QA Worker was verified disabled above. Only retire exact prior private test fixtures.
+    for stale in query(qa_db,"SELECT c.id,c.status FROM os_commands c JOIN os_gateway_qa q ON c.id=q.id WHERE c.instructions='Synthetic private gateway verification' AND c.recipient='boss' AND c.status IN ('queued','claimed','in_progress')"):
+        prior_id=stale["id"]
+        query(qa_db,"INSERT INTO os_agent_runs(command_id,recipient,status,lease_hash,lease_until,attempts,result,updated_at) SELECT id,recipient,'blocked',?,0,1,'Retired interrupted private QA fixture',? FROM os_commands WHERE id=? AND status='queued' ON CONFLICT(command_id) DO NOTHING",(hashlib.sha256(prior_id.encode()).hexdigest(),int(time.time()),prior_id))
+        query(qa_db,"UPDATE os_agent_runs SET status='blocked',result='Retired interrupted private QA fixture',updated_at=? WHERE command_id=? AND status IN ('claimed','in_progress')",(int(time.time()),prior_id))
+        query(qa_db,"UPDATE os_gateway_qa SET state='failed',detail='Retired interrupted private QA fixture' WHERE id=? AND state IN ('pending','running')",(prior_id,))
+    require(not query(qa_db,"SELECT id FROM os_commands WHERE status IN ('queued','claimed','in_progress')"),"Unexpected active QA work; inspect before retry")
     command=str(uuid.uuid4())
-    # QA-only fixture, no customer information and no production command mutation.
-    require(not query(qa_db,"SELECT id FROM os_commands WHERE recipient='boss' AND status IN ('queued','claimed','in_progress')"),"Unexpected existing QA work")
     now=int(time.time())
-    query(qa_db,"INSERT INTO os_commands(id,request_id,recipient,action,instructions,status,created_at,updated_at) VALUES(?,?,?,?,?,'queued',?,?)",(command,command,"boss","status_report","Synthetic HTTP gateway verification",str(now),str(now)))
+    query(qa_db,"INSERT INTO os_gateway_qa(id,state) VALUES(?,'pending')",(command,))
+    query(qa_db,"INSERT INTO os_commands(id,request_id,recipient,action,instructions,status,created_at,updated_at) VALUES(?,?,?,?,?,'queued',?,?)",(command,command,"boss","status_report","Synthetic private gateway verification",now,now))
     try:
-        deploy(qa,qa_db,"brua1-os-runtime-qa","true",True,qa_origin,pins)
-        post(qa_origin,"/claim",secrets.token_urlsafe(48),{},403)
-        require(post(qa_origin,"/claim",admin,{},200).get("command") is None,"Wrong role received QA command")
-        claim=post(qa_origin,"/claim",boss,{},200)["command"]
-        require(claim["id"]==command and claim["recipient"]=="boss","Wrong QA command")
-        lease={"id":command,"leaseToken":claim["leaseToken"]}
-        post(qa_origin,"/start",admin,lease,409)
-        post(qa_origin,"/start",boss,lease,200)
-        finish={**lease,"status":"completed","result":"Synthetic gateway HTTP verification passed"}
-        post(qa_origin,"/finish",boss,finish,200)
-        post(qa_origin,"/finish",boss,finish,200)
+        deploy(qa,qa_db,"brua1-os-runtime-qa","false",False,qa_origin,{},qa_command=command)
+        # Cron propagation may take up to 15 minutes. No public endpoint, no edge access bypass.
+        deadline=time.monotonic()+1080
+        while time.monotonic()<deadline:
+            row=query(qa_db,"SELECT state,detail FROM os_gateway_qa WHERE id=?",(command,))[0]
+            if row["state"]=="passed":break
+            require(row["state"]!="failed","Private gateway runtime QA failed: "+str(row["detail"])[:100])
+            time.sleep(15)
+        else: raise SystemExit("Private gateway runtime QA timed out; no production activation")
         events=query(qa_db,"SELECT status FROM os_command_events WHERE command_id=? ORDER BY event_id",(command,))
         require([r["status"] for r in events]==["queued","claimed","in_progress","completed"],"QA audit mismatch")
-        print("PASS: actual QA gateway HTTP identity isolation, claim/start/finish and audit readback")
+        print("PASS: private scheduled Cloudflare runtime identity isolation, claim/start/finish/replay and audit readback")
     finally:
-        # Disable endpoint and rotate away ephemeral QA pins even if verification failed.
         deploy(qa,qa_db,"brua1-os-runtime-qa","false",False,qa_origin,{})
-    # No production credentials yet. No public route, no cron, no inference.
+        # No production credentials yet. No public route, no cron, no inference.
     deploy(prod,prod_db,"brua1-os-commands","false",False,prod_origin,{})
     print("PASS: isolated production gateway staged disabled; production commands not claimed")
 if __name__=="__main__":main()
