@@ -438,5 +438,19 @@ test('dedicated platform charts render actual observations, gaps, metric switchi
  assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-11-23',value:'[1,-2,3,4,5,6,7]'}],'youtube','views'),null);
  assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-02-30',value:'[1,2,3,4,5,6,7]'}],'youtube','views'),null);
  ctx.renderPlatformAnalytics(null);assert.equal(get('analytics-cards').children.length,6);assert.match(get('analytics-notice').textContent,/No verified/);
- const html=await (await route(req(),envBase,opts)).text();assert.equal((html.match(/id="analytics"/g)||[]).length,1);assert.match(html,/Business analytics/);assert.match(html,/View platform analytics charts/);
+ const html=await (await route(req(),envBase,opts)).text();assert.equal((html.match(/id="analytics"/g)||[]).length,1);assert.match(html,/Business analytics/);assert.match(html,/<a href="#analytics">Analytics<\/a>/);
+});
+
+test('compact connection overview keeps authorization and readiness separate and moves reports to departments',async()=>{
+ const html=await (await route(req(),envBase,opts)).text();
+ const integration=html.match(/<section class="panel" id="integrations"[\s\S]*?<\/section>/)[0];
+ assert.equal((integration.match(/class="integration-row"/g)||[]).length,4);
+ for(const id of ['integration-approval-central-brain','integration-approval-paypal','integration-approval-metricool','integration-approval-agent-execution','brain-connection-status','paypal-connection-status','metricool-connection-status','runner-connection-status'])assert.equal((integration.match(new RegExp('id="'+id+'"','g'))||[]).length,1);
+ for(const href of ['#executive-briefing','#commerce','#analytics','#command-title'])assert.ok(integration.includes('href="'+href+'"'));
+ assert.ok(!integration.includes('id="metricool-report"'));assert.ok(!integration.includes('id="paypal-report"'));
+ assert.match(html,/<article class="department" id="commerce">[\s\S]*?id="paypal-report"[\s\S]*?<\/article>/);
+ assert.match(html,/<article class="department" id="content">[\s\S]*?id="metricool-report"[\s\S]*?<\/article>/);
+ assert.match(integration,/<summary>Technical checks &amp; connection details<\/summary>/);
+ assert.match(integration,/Approval does not activate a connection/);
+ for(const id of ['metricool-report','paypal-report','health-verified','health-unresolved'])assert.equal((html.match(new RegExp('id="'+id+'"','g'))||[]).length,1);
 });
