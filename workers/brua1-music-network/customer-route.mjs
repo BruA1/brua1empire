@@ -1,8 +1,8 @@
 import {createHash} from "node:crypto";
-import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword} from "./password-auth.mjs";
-import {logout} from "./auth.mjs";
+import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword,scopedHash} from "./password-auth.mjs";
 const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",TOKEN=/^[a-f0-9]{64}$/;
-const hash=x=>createHash("sha256").update(x).digest("hex");
+const hash=x=>scopedHash(x,"customer");
+async function logout(db,raw,now){if(TOKEN.test(raw||""))await db.prepare("UPDATE network_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE token_hash=?").bind(now,hash(raw)).run();}
 const response=(status,data,cookie)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",...(cookie?{"Set-Cookie":cookie}:{})}});
 const cookie=(token,age)=>COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
 export function sessionFrom(request){
@@ -59,12 +59,12 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
   if(p==="/api/customer/email-code"){
    if(!["signup","reset"].includes(x.purpose))return response(400,{error:"Invalid request"});
    const adapter={send:async m=>{const r=await env.CUSTOMER_AUTH_EMAIL.send({...m,from:"accounts@notify.brua1.com"});if(!r?.messageId)throw Error("Email acceptance unavailable")}};
-   const r=await emailChallenge(db,{...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:adapter},x,now,ip);
+   const r=await emailChallenge(db,{...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:adapter},x,now,ip,null,"customer");
    // Keep eligible and ineligible email responses identical, including sender failure.
    return r.status===503?response(200,{message:"If eligible, a verification email will arrive."}):response(r.status,r.data);
   }
   if(p!=="/api/customer/login"&&await screen(x.password))return response(400,{error:"Choose a different password of at least 15 characters"});
-  const r=p==="/api/customer/register"?await customerRegister(db,x,now):p==="/api/customer/reset"?await changePassword(db,x,now):await passwordLogin(db,x,now,ip);
+  const r=p==="/api/customer/register"?await customerRegister(db,x,now):p==="/api/customer/reset"?await changePassword(db,x,now,null,"customer"):await passwordLogin(db,x,now,ip,"customer");
   if(r.status<400&&token)await logout(db,token,now);
   return sessionResponse(r,now);
  }catch{return response(503,{error:"Account service unavailable. Try again later."});}

@@ -5,6 +5,8 @@ export const PASSWORD_TERMS="BRUA1-FOUNDING-BETA-V2";
 const hex=bytes=>Buffer.from(bytes).toString("hex");
 const random=(n=32)=>hex(crypto.getRandomValues(new Uint8Array(n)));
 const hash=x=>createHash("sha256").update(x).digest("hex");
+// Domain separation prevents storefront cookies and proof codes from being used as legacy bearer credentials.
+export const scopedHash=(raw,scope="network")=>hash(scope==="customer"?"brua1-customer-v1:"+raw:raw);
 const stmt=(db,sql,...a)=>db.prepare(sql).bind(...a);
 const first=(db,sql,...a)=>stmt(db,sql,...a).first();
 const validCode=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
@@ -14,14 +16,14 @@ const derive=(password,salt)=>new Promise((resolve,reject)=>scrypt(password,Buff
 const reject=(status,error)=>({status,data:{error}});
 const ok=(data,status=200)=>({status,data});
 export function passwordReady(env){return env.NETWORK_PASSWORD_AUTH_ENABLED==="true"&&typeof env.NETWORK_AUTH_EMAIL?.send==="function";}
-export async function emailChallenge(db,env,input,now,ip,memberId=null){
+export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="network"){
  const email=emailOf(input.email),purpose=input.purpose;
  if(!email||!["signup","upgrade","reset"].includes(purpose)||((purpose==="upgrade")!==!!memberId))return reject(400,"Invalid email or request");
  if(!passwordReady(env))return reject(503,"Email verification is unavailable");
  const id=crypto.randomUUID(),code=random(),ipHash=hash(ip||"unknown");
  await stmt(db,"DELETE FROM network_email_challenges WHERE created_at<?",now-86400).run();
  // Bound all send attempts, including failed deliveries. Do not reveal whether an email has an account.
- const result=await stmt(db,"INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_email_challenges WHERE email=? AND created_at>?)<3 AND (SELECT COUNT(*) FROM network_email_challenges WHERE ip_hash=? AND created_at>?)<8 AND (SELECT COUNT(*) FROM network_email_challenges WHERE created_at>?)<100",id,email,purpose,memberId,hash(code),ipHash,now,now+900,email,now-3600,ipHash,now-3600,now-86400).run();
+ const result=await stmt(db,"INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_email_challenges WHERE email=? AND created_at>?)<3 AND (SELECT COUNT(*) FROM network_email_challenges WHERE ip_hash=? AND created_at>?)<8 AND (SELECT COUNT(*) FROM network_email_challenges WHERE created_at>?)<100",id,email,purpose,memberId,scopedHash(code,scope),ipHash,now,now+900,email,now-3600,ipHash,now-3600,now-86400).run();
  if(result.meta?.changes!==1)return reject(429,"Too many requests; try later");
  const existing=await first(db,"SELECT member_id FROM network_password_accounts WHERE email=?",email);
  const eligible=purpose==="reset"?!!existing:!existing;
@@ -31,22 +33,22 @@ export async function emailChallenge(db,env,input,now,ip,memberId=null){
  }
  return ok({sent:true,message:"If eligible, a verification email will arrive."});
 }
-async function challenge(db,email,purpose,code,now,memberId=null){
+async function challenge(db,email,purpose,code,now,memberId=null,scope="network"){
  if(!validCode(code))return null;
- return first(db,"SELECT id FROM network_email_challenges WHERE email=? AND purpose=? AND member_id IS ? AND code_hash=? AND expires_at>? AND used_at IS NULL",email,purpose,memberId,hash(code),now);
+ return first(db,"SELECT id FROM network_email_challenges WHERE email=? AND purpose=? AND member_id IS ? AND code_hash=? AND expires_at>? AND used_at IS NULL",email,purpose,memberId,scopedHash(code,scope),now);
 }
 export const CUSTOMER_TERMS="BRUA1-CUSTOMER-ACCOUNT-V1";
 export async function customerRegister(db,input,now){
  const email=emailOf(input.email),name=typeof input.displayName==="string"?input.displayName.trim():"";
  if(!email||!validPassword(input.password)||!name||name.length>80||input.acceptedTerms!==true||input.termsVersion!==CUSTOMER_TERMS)return reject(400,"Valid email, password, name and consent required");
- const proof=await challenge(db,email,"signup",input.emailCode,now);
+ const proof=await challenge(db,email,"signup",input.emailCode,now,null,"customer");
  if(!proof)return reject(400,"Invalid or expired verification code");
  const id=crypto.randomUUID(),salt=random(16),digest=await derive(input.password,salt),sessionToken=random(),expiresAt=now+43200;
  const rows=await db.batch([
   stmt(db,"INSERT INTO network_members(id,display_name,status,created_at) SELECT ?,?,'ACTIVE',? WHERE NOT EXISTS(SELECT 1 FROM network_password_accounts WHERE email=?) AND EXISTS(SELECT 1 FROM network_email_challenges WHERE id=? AND used_at IS NULL AND expires_at>?)",id,name,now,email,proof.id,now),
   stmt(db,"INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) SELECT id,?,?,?,?,? FROM network_members WHERE id=?",email,digest,salt,now,now,id),
   stmt(db,"INSERT INTO customer_account_consents(member_id,terms_version,accepted_at) SELECT id,?,? FROM network_members WHERE id=?",CUSTOMER_TERMS,now,id),
-  stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,id,? FROM network_members WHERE id=?",hash(sessionToken),expiresAt,id),
+  stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,id,? FROM network_members WHERE id=?",scopedHash(sessionToken,"customer"),expiresAt,id),
   stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE id=? AND EXISTS(SELECT 1 FROM network_members WHERE id=?)",now,proof.id,id)
  ]);
  if(rows[0]?.meta?.changes!==1)return reject(409,"Registration unavailable; sign in or request a new code");
@@ -72,7 +74,7 @@ export async function passwordRegister(db,input,now){
  if(rows.some(r=>r.meta?.changes!==1))throw Error("Registration incomplete");
  return ok({sessionToken,expiresAt,freeBeta:true},201);
 }
-export async function passwordLogin(db,input,now,ip){
+export async function passwordLogin(db,input,now,ip,scope="network"){
  const email=emailOf(input.email);
  if(!email||!validPassword(input.password))return reject(401,"Invalid email or password");
  const ipHash=hash(ip||"unknown");
@@ -83,16 +85,16 @@ export async function passwordLogin(db,input,now,ip){
  const candidate=await derive(input.password,row?.salt||"0".repeat(32));
  if(!timingSafeEqual(Buffer.from(candidate,"hex"),Buffer.from(row?.password_hash||"0".repeat(64),"hex"))||!row)return reject(401,"Invalid email or password");
  const sessionToken=random(),expiresAt=now+43200;
- const result=await stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,a.member_id,? FROM network_password_accounts a JOIN network_members m ON m.id=a.member_id WHERE a.member_id=? AND a.password_hash=? AND m.status='ACTIVE' AND (SELECT COUNT(*) FROM network_sessions WHERE member_id=a.member_id AND expires_at>? AND revoked_at IS NULL)<10",hash(sessionToken),expiresAt,row.member_id,row.password_hash,now).run();
+ const result=await stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,a.member_id,? FROM network_password_accounts a JOIN network_members m ON m.id=a.member_id WHERE a.member_id=? AND a.password_hash=? AND m.status='ACTIVE' AND (SELECT COUNT(*) FROM network_sessions WHERE member_id=a.member_id AND expires_at>? AND revoked_at IS NULL)<10",scopedHash(sessionToken,scope),expiresAt,row.member_id,row.password_hash,now).run();
  if(result.meta?.changes!==1)return reject(401,"Sign-in unavailable");
  return ok({sessionToken,expiresAt});
 }
-export async function changePassword(db,input,now,memberId=null){
+export async function changePassword(db,input,now,memberId=null,scope="network"){
  const email=emailOf(input.email),purpose=memberId?"upgrade":"reset";
  if(!email||!validPassword(input.password))return reject(400,"Valid email and password required");
- const proof=await challenge(db,email,purpose,input.emailCode,now,memberId);
+ const proof=await challenge(db,email,purpose,input.emailCode,now,memberId,scope);
  if(!proof)return reject(400,"Invalid or expired verification code");
- const salt=random(16),digest=await derive(input.password,salt),sessionToken=random(),sessionHash=hash(sessionToken),expiresAt=now+43200;
+ const salt=random(16),digest=await derive(input.password,salt),sessionToken=random(),sessionHash=scopedHash(sessionToken,scope),expiresAt=now+43200;
  const account=memberId?{member_id:memberId}:await first(db,"SELECT member_id FROM network_password_accounts WHERE email=?",email);
  if(!account)return reject(400,"Invalid or expired verification code");
  const id=account.member_id;

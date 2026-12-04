@@ -4,6 +4,8 @@ import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {customerRoute,sessionFrom,breached} from "../workers/brua1-music-network/customer-route.mjs";
+import {emailChallenge,passwordRegister,passwordLogin,scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
+import {networkRoute} from "../workers/brua1-music-network/index.mjs";
 test("customer registration and secure cookie lifecycle without community enrollment",async()=>{
  const db=new DatabaseSync(":memory:");db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));
  const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}},batch:async xs=>{db.exec("BEGIN");try{const out=[];for(const s of xs)out.push(await s.run());db.exec("COMMIT");return out}catch(e){db.exec("ROLLBACK");throw e}}};
@@ -16,6 +18,7 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"bot"})).status,403);
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"})).status,200);
  assert.equal(sent[0].from,"accounts@notify.brua1.com");const emailCode=sent[0].text.match(/[a-f0-9]{64}/)[0];
+ const communityProof=await passwordRegister(adapter,{...data,emailCode,termsVersion:"BRUA1-FOUNDING-BETA-V2",adultConfirmed:true},opts.now);assert.equal(communityProof.status,400);
  const res=await call("register",{...data,emailCode});assert.equal(res.status,201);const body=await res.json();assert.equal(body.sessionToken,undefined);
  const raw=res.headers.get("set-cookie");assert.match(raw,/__Host-brua1_customer=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict/);const c=raw.split(";")[0];
  assert.equal(db.prepare("SELECT COUNT(*) n FROM network_memberships").get().n,0);
@@ -26,7 +29,18 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal((await call("logout",{},c,{"X-BruA1-Request":"0"})).status,403);
  assert.equal((await call("login",{...data,password:"wrong but long enough"})).status,401);
  const login=await call("login",data,c);assert.equal(login.status,200);const next=login.headers.get("set-cookie").split(";")[0];assert.notEqual(next,c);assert.equal((await call("me",undefined,c)).status,401);
- assert.equal((await call("logout",{},next)).status,200);assert.equal((await call("me",undefined,next)).status,401);
+ const rawNext=next.split("=")[1];assert.equal(db.prepare("SELECT count(*) n FROM network_sessions WHERE token_hash=?").get(createHash("sha256").update(rawNext).digest("hex")).n,0);
+ const legacy=await passwordLogin(adapter,{email,password},opts.now,"192.0.2.2");assert.equal(legacy.status,200);
+ assert.equal((await call("me",undefined,"__Host-brua1_customer="+legacy.data.sessionToken)).status,401);
+ assert.equal((await call("email-code",{email,purpose:"reset",challengeToken:"human"})).status,200);
+ const resetCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0],newPassword="A different long test password 235";
+ const reset=await call("reset",{...data,emailCode:resetCode,password:newPassword});assert.equal(reset.status,200);const resetCookie=reset.headers.get("set-cookie").split(";")[0];
+ assert.equal((await call("me",undefined,next)).status,401);
+ assert.equal(db.prepare("SELECT revoked_at FROM network_sessions WHERE token_hash=?").get(scopedHash(legacy.data.sessionToken)).revoked_at,opts.now);
+ assert.equal((await call("reset",{...data,emailCode:resetCode,password:newPassword})).status,400);
+ assert.equal((await call("login",{...data,password})).status,401);
+ assert.equal((await call("me",undefined,resetCookie)).status,200);
+ assert.equal((await call("logout",{},resetCookie)).status,200);assert.equal((await call("me",undefined,resetCookie)).status,401);
  db.close();
 });
 test("password screening uses only a padded hash prefix and rejects breaches",async()=>{const p="known long fixture password",h=createHash("sha1").update(p).digest("hex").toUpperCase();assert.equal(await breached(p,async(url,o)=>{assert.equal(url,"https://api.pwnedpasswords.com/range/"+h.slice(0,5));assert.equal(o.headers["Add-Padding"],"true");return new Response(h.slice(5)+":2")}),true);assert.equal(await breached(p,async()=>new Response(h.slice(5)+":0")),false);await assert.rejects(()=>breached(p,async()=>new Response("",{status:503})));});
