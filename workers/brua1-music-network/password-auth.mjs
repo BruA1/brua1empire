@@ -23,7 +23,7 @@ export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="ne
  const id=crypto.randomUUID(),code=random(),ipHash=hash(ip||"unknown");
  await stmt(db,"DELETE FROM network_email_challenges WHERE created_at<?",now-86400).run();
  // Bound all send attempts, including failed deliveries. Do not reveal whether an email has an account.
- const result=await stmt(db,"INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_email_challenges WHERE email=? AND created_at>?)<3 AND (SELECT COUNT(*) FROM network_email_challenges WHERE ip_hash=? AND created_at>?)<8 AND (SELECT COUNT(*) FROM network_email_challenges WHERE created_at>?)<100",id,email,purpose,memberId,scopedHash(code,scope),ipHash,now,now+900,email,now-3600,ipHash,now-3600,now-86400).run();
+ const result=await stmt(db,"INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_email_challenges WHERE email=? AND created_at>?)<3 AND (SELECT COUNT(*) FROM network_email_challenges WHERE ip_hash=? AND created_at>?)<8 AND (SELECT COUNT(*) FROM network_email_challenges WHERE created_at>?)<50",id,email,purpose,memberId,scopedHash(code,scope),ipHash,now,now+900,email,now-3600,ipHash,now-3600,now-86400).run();
  if(result.meta?.changes!==1)return reject(429,"Too many requests; try later");
  const existing=await first(db,"SELECT member_id FROM network_password_accounts WHERE email=?",email);
  const eligible=purpose==="reset"?!!existing:!existing;
