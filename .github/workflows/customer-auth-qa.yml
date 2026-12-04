@@ -1,0 +1,21 @@
+name: Customer identity security checks
+on:
+  pull_request:
+    paths:
+      - 'workers/brua1-music-network/**'
+      - 'tests/customer-auth.test.mjs'
+      - 'customer-account.html'
+      - 'customer-account.js'
+      - '.github/workflows/customer-auth-qa.yml'
+permissions:
+  contents: read
+jobs:
+  customer-auth:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check customer-account.js
+      - run: node --test tests/customer-auth.test.mjs
