@@ -41,6 +41,12 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal((await call("login",{...data,password})).status,401);
  assert.equal((await call("me",undefined,resetCookie)).status,200);
  assert.equal((await call("logout",{},resetCookie)).status,200);assert.equal((await call("me",undefined,resetCookie)).status,401);
+ // Count failed and successful email attempts together; reserve capacity for other account email.
+ const n=db.prepare("SELECT COUNT(*) n FROM network_email_challenges").get().n;
+ for(let i=n;i<50;i++)db.prepare("INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) VALUES(?,?, 'signup',NULL,?,?,?,?)").run("quota-"+i,"quota"+i+"@example.invalid",createHash("sha256").update("quota-"+i).digest("hex"),"f".repeat(64),opts.now,opts.now+900);
+ const sentBefore=sent.length;
+ assert.equal((await call("email-code",{email:"new@example.invalid",purpose:"signup",challengeToken:"human"})).status,429);
+ assert.equal(sent.length,sentBefore);
  db.close();
 });
 test("password screening uses only a padded hash prefix and rejects breaches",async()=>{const p="known long fixture password",h=createHash("sha1").update(p).digest("hex").toUpperCase();assert.equal(await breached(p,async(url,o)=>{assert.equal(url,"https://api.pwnedpasswords.com/range/"+h.slice(0,5));assert.equal(o.headers["Add-Padding"],"true");return new Response(h.slice(5)+":2")}),true);assert.equal(await breached(p,async()=>new Response(h.slice(5)+":0")),false);await assert.rejects(()=>breached(p,async()=>new Response("",{status:503})));});
