@@ -1,0 +1,20 @@
+name: Service quote intake checks
+on:
+  pull_request:
+    paths:
+      - 'services.html'
+      - 'workers/brua1-service-quotes/**'
+      - 'tests/service-quotes.test.mjs'
+      - '.github/workflows/service-quotes-qa.yml'
+permissions:
+  contents: read
+jobs:
+  quote-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check workers/brua1-service-quotes/index.mjs
+      - run: node --test tests/service-quotes.test.mjs
