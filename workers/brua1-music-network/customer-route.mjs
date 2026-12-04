@@ -1,0 +1,71 @@
+import {createHash} from "node:crypto";
+import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword} from "./password-auth.mjs";
+import {logout} from "./auth.mjs";
+const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",TOKEN=/^[a-f0-9]{64}$/;
+const hash=x=>createHash("sha256").update(x).digest("hex");
+const response=(status,data,cookie)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",...(cookie?{"Set-Cookie":cookie}:{})}});
+const cookie=(token,age)=>COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
+export function sessionFrom(request){
+ const matches=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).filter(x=>x.startsWith(COOKIE+"="));
+ if(matches.length!==1)return null;const token=matches[0].slice(COOKIE.length+1);return TOKEN.test(token)?token:null;
+}
+export function sessionResponse(result,now){
+ if(result.status>=400)return response(result.status,result.data);
+ const {sessionToken,expiresAt}=result.data;
+ if(!TOKEN.test(sessionToken||"")||!Number.isFinite(expiresAt)||expiresAt<=now)return response(503,{error:"Session unavailable"});
+ return response(result.status,{authenticated:true,expiresAt},cookie(sessionToken,Math.min(43200,expiresAt-now)));
+}
+async function read(req){
+ if(req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()!=="application/json")throw Error("JSON required");
+ const reader=req.body?.getReader();if(!reader)throw Error("Body required");let n=0;const chunks=[];
+ for(;;){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>8192){await reader.cancel();throw Error("Body too large")}chunks.push(value)}
+ const bytes=new Uint8Array(n);let i=0;for(const b of chunks){bytes.set(b,i);i+=b.length}const x=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));if(!x||typeof x!=="object"||Array.isArray(x))throw Error("Object required");return x;
+}
+export async function breached(password,transport=fetch){
+ if(typeof password!=="string"||password.length<15||password.length>128||new TextEncoder().encode(password).length>512)return true;
+ const digest=createHash("sha1").update(password).digest("hex").toUpperCase();
+ const r=await transport("https://api.pwnedpasswords.com/range/"+digest.slice(0,5),{headers:{"Add-Padding":"true","User-Agent":"BruA1-Account-Security"},redirect:"error"});
+ if(!r.ok)throw Error("Password screening unavailable");
+ const body=await r.text();if(body.length>100000||!body.trim())throw Error("Invalid screening response");
+ const rows=body.trim().split(/\r?\n/);if(rows.some(x=>!/^[A-F0-9]{35}:\d+$/i.test(x)))throw Error("Invalid screening response");
+ return rows.some(x=>x.slice(0,35).toUpperCase()===digest.slice(5)&&Number(x.slice(36))>0);
+}
+async function human(env,token){
+ if(typeof token!=="string"||!token||token.length>2048)return false;
+ const r=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:new URLSearchParams({secret:env.CUSTOMER_TURNSTILE_SECRET,response:token})});
+ if(!r.ok)return false;const x=await r.json();return x.success===true&&x.hostname==="brua1.com"&&x.action==="customer_auth";
+}
+export async function customerRoute(request,env,{verifyHuman=human,screen=breached,now=Math.floor(Date.now()/1000)}={}){
+ const u=new URL(request.url),p=u.pathname;
+ if(u.origin!==ORIGIN)return response(403,{error:"Origin not allowed"});
+ if(env.CUSTOMER_AUTH_ENABLED!=="true"||env.CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED!=="true"||!env.NETWORK_DB||!env.CUSTOMER_TURNSTILE_SITE_KEY||!env.CUSTOMER_TURNSTILE_SECRET||typeof env.CUSTOMER_AUTH_EMAIL?.send!=="function")return response(503,{error:"Customer accounts are not open yet"});
+ const db=env.NETWORK_DB;
+ if(request.headers.has("Authorization"))return response(403,{error:"Customer cookie required"});
+ if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS});
+ const token=sessionFrom(request);
+ if(request.method==="GET"&&p==="/api/customer/me"){
+  if(!token)return response(401,{error:"Sign in required"});
+  const row=await db.prepare("SELECT m.id,m.display_name,a.email FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE'").bind(hash(token),now).first();
+  return row?response(200,{customer:{id:row.id,displayName:row.display_name,email:row.email}}):response(401,{error:"Sign in required"});
+ }
+ if(request.method!=="POST")return response(405,{error:"POST required"});
+ if(request.headers.get("Origin")!==ORIGIN||request.headers.get("X-BruA1-Request")!=="1"||request.headers.get("Sec-Fetch-Site")==="cross-site")return response(403,{error:"Cross-origin request rejected"});
+ let x;try{x=await read(request)}catch{return response(400,{error:"Invalid request"})}
+ try{
+  if(p==="/api/customer/logout"){if(token)await logout(db,token,now);return response(200,{loggedOut:true},cookie("",0));}
+  if(!["/api/customer/email-code","/api/customer/register","/api/customer/login","/api/customer/reset"].includes(p))return response(404,{error:"Not found"});
+  if(!await verifyHuman(env,x.challengeToken))return response(403,{error:"Human verification required"});
+  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
+  if(p==="/api/customer/email-code"){
+   if(!["signup","reset"].includes(x.purpose))return response(400,{error:"Invalid request"});
+   const adapter={send:async m=>{const r=await env.CUSTOMER_AUTH_EMAIL.send({...m,from:"accounts@notify.brua1.com"});if(!r?.messageId)throw Error("Email acceptance unavailable")}};
+   const r=await emailChallenge(db,{...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:adapter},x,now,ip);
+   // Keep eligible and ineligible email responses identical, including sender failure.
+   return r.status===503?response(200,{message:"If eligible, a verification email will arrive."}):response(r.status,r.data);
+  }
+  if(p!=="/api/customer/login"&&await screen(x.password))return response(400,{error:"Choose a different password of at least 15 characters"});
+  const r=p==="/api/customer/register"?await customerRegister(db,x,now):p==="/api/customer/reset"?await changePassword(db,x,now):await passwordLogin(db,x,now,ip);
+  if(r.status<400&&token)await logout(db,token,now);
+  return sessionResponse(r,now);
+ }catch{return response(503,{error:"Account service unavailable. Try again later."});}
+}

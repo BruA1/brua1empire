@@ -55,3 +55,6 @@ CREATE TABLE IF NOT EXISTS network_password_attempts(
 );
 CREATE INDEX IF NOT EXISTS network_password_attempts_email ON network_password_attempts(email,created_at);
 CREATE INDEX IF NOT EXISTS network_password_attempts_ip ON network_password_attempts(ip_hash,created_at);
+
+-- Customer terms do not confer community membership or payment entitlements.
+CREATE TABLE IF NOT EXISTS customer_account_consents(member_id TEXT PRIMARY KEY REFERENCES network_members(id),terms_version TEXT NOT NULL,accepted_at INTEGER NOT NULL);

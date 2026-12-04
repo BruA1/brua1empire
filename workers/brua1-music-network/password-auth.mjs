@@ -35,6 +35,24 @@ async function challenge(db,email,purpose,code,now,memberId=null){
  if(!validCode(code))return null;
  return first(db,"SELECT id FROM network_email_challenges WHERE email=? AND purpose=? AND member_id IS ? AND code_hash=? AND expires_at>? AND used_at IS NULL",email,purpose,memberId,hash(code),now);
 }
+export const CUSTOMER_TERMS="BRUA1-CUSTOMER-ACCOUNT-V1";
+export async function customerRegister(db,input,now){
+ const email=emailOf(input.email),name=typeof input.displayName==="string"?input.displayName.trim():"";
+ if(!email||!validPassword(input.password)||!name||name.length>80||input.acceptedTerms!==true||input.termsVersion!==CUSTOMER_TERMS)return reject(400,"Valid email, password, name and consent required");
+ const proof=await challenge(db,email,"signup",input.emailCode,now);
+ if(!proof)return reject(400,"Invalid or expired verification code");
+ const id=crypto.randomUUID(),salt=random(16),digest=await derive(input.password,salt),sessionToken=random(),expiresAt=now+43200;
+ const rows=await db.batch([
+  stmt(db,"INSERT INTO network_members(id,display_name,status,created_at) SELECT ?,?,'ACTIVE',? WHERE NOT EXISTS(SELECT 1 FROM network_password_accounts WHERE email=?) AND EXISTS(SELECT 1 FROM network_email_challenges WHERE id=? AND used_at IS NULL AND expires_at>?)",id,name,now,email,proof.id,now),
+  stmt(db,"INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) SELECT id,?,?,?,?,? FROM network_members WHERE id=?",email,digest,salt,now,now,id),
+  stmt(db,"INSERT INTO customer_account_consents(member_id,terms_version,accepted_at) SELECT id,?,? FROM network_members WHERE id=?",CUSTOMER_TERMS,now,id),
+  stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,id,? FROM network_members WHERE id=?",hash(sessionToken),expiresAt,id),
+  stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE id=? AND EXISTS(SELECT 1 FROM network_members WHERE id=?)",now,proof.id,id)
+ ]);
+ if(rows[0]?.meta?.changes!==1)return reject(409,"Registration unavailable; sign in or request a new code");
+ if(rows.some(r=>r.meta?.changes!==1))throw Error("Registration incomplete");
+ return ok({sessionToken,expiresAt},201);
+}
 export async function passwordRegister(db,input,now){
  const email=emailOf(input.email),name=typeof input.displayName==="string"?input.displayName.trim():"";
  if(!email||!validPassword(input.password)||!name||name.length>80||input.acceptedTerms!==true||input.adultConfirmed!==true||input.termsVersion!==PASSWORD_TERMS)return reject(400,"Valid email, password, name and consent required");

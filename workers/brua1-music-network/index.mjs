@@ -1,3 +1,4 @@
+import {customerRoute} from "./customer-route.mjs";
 import {networkBroker} from "./paypal-broker-client.mjs";
 import {beginEnrollment,refreshEnrollment,cancelEnrollment} from "./enrollment.mjs";
 import {redeemInvite,login,logout} from "./auth.mjs";
@@ -42,6 +43,7 @@ const visibility=" AND NOT EXISTS (SELECT 1 FROM network_blocks b WHERE (b.block
 async function channel(db,id,kind){if(!idRE.test(id||""))throw Error("Invalid channel");const row=await first(db,"SELECT id FROM network_channels WHERE id=? AND kind=? AND enabled=1",id,kind);if(!row)throw Error("Unknown channel");}
 export async function networkRoute(request,env,{verifyChallenge=verifyTurnstile}={}){
  const url=new URL(request.url),p=url.pathname,origin=request.headers.get("Origin");
+ if(p.startsWith("/api/customer/"))return customerRoute(request,env);
  if(url.protocol==="https:"&&p==="/health"&&request.method==="GET"){
   try{
    let brokerConnected=false;
