@@ -36,3 +36,10 @@ CREATE TABLE IF NOT EXISTS stripe_product_licenses(
 CREATE TRIGGER IF NOT EXISTS stripe_product_license_immutable BEFORE UPDATE OF order_id,product_id,member_id,tier,offer_hash,document_text,document_hash ON stripe_product_licenses BEGIN SELECT RAISE(ABORT,'License immutable'); END;
 CREATE TRIGGER IF NOT EXISTS stripe_product_license_revocation_terminal BEFORE UPDATE OF status ON stripe_product_licenses WHEN OLD.status='REVOKED' AND NEW.status!='REVOKED' BEGIN SELECT RAISE(ABORT,'License revoked'); END;
 CREATE TABLE IF NOT EXISTS stripe_product_downloads(order_id TEXT NOT NULL REFERENCES stripe_product_orders(id),format TEXT NOT NULL CHECK(format IN ('mp3','wav')),uses INTEGER NOT NULL CHECK(uses BETWEEN 1 AND 3),PRIMARY KEY(order_id,format));
+
+CREATE TRIGGER IF NOT EXISTS stripe_product_license_insert_guard BEFORE INSERT ON stripe_product_licenses
+WHEN NEW.status!='ISSUED' OR NOT EXISTS(SELECT 1 FROM stripe_product_orders o WHERE o.id=NEW.order_id AND o.status='PAID' AND o.stripe_payment_intent IS NOT NULL AND o.product_id=NEW.product_id AND o.member_id=NEW.member_id AND o.tier=NEW.tier AND o.offer_hash=NEW.offer_hash)
+BEGIN SELECT RAISE(ABORT,'License requires verified paid order'); END;
+CREATE TRIGGER IF NOT EXISTS stripe_product_revoke_license AFTER UPDATE OF status ON stripe_product_orders WHEN NEW.status='REVOKED'
+BEGIN UPDATE stripe_product_licenses SET status='REVOKED' WHERE order_id=NEW.id AND status='ISSUED'; END;
+CREATE TABLE IF NOT EXISTS stripe_product_events(event_id TEXT PRIMARY KEY,event_type TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES stripe_product_orders(id),disposition TEXT NOT NULL CHECK(disposition IN ('issued','revoked','unpaid')),received_at INTEGER NOT NULL);
