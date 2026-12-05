@@ -1,0 +1,10 @@
+-- Isolated test orders only; never apply to the production commerce database.
+CREATE TABLE IF NOT EXISTS stripe_buyer_test_orders(
+ id TEXT PRIMARY KEY, member_id TEXT NOT NULL, email TEXT NOT NULL,
+ tier TEXT NOT NULL CHECK(tier IN ('basic','premium','unlimited')),
+ subtotal INTEGER NOT NULL CHECK((tier='basic' AND subtotal=2999) OR (tier='premium' AND subtotal=5999) OR (tier='unlimited' AND subtotal=9999)),
+ terms_text TEXT NOT NULL, terms_hash TEXT NOT NULL CHECK(length(terms_hash)=64), accepted_at INTEGER NOT NULL,
+ session_id TEXT UNIQUE CHECK(session_id IS NULL OR session_id LIKE 'cs_test_%'),
+ payment_intent TEXT UNIQUE, status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','PAID_TEST','REVOKED')),
+ paid_at INTEGER, total INTEGER, tax INTEGER
+);
