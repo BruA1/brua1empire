@@ -12,13 +12,20 @@ test("customer registration and secure cookie lifecycle without community enroll
  const sent=[],env={CUSTOMER_AUTH_ENABLED:"true",CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED:"true",NETWORK_DB:adapter,CUSTOMER_TURNSTILE_SITE_KEY:"fixture-site",CUSTOMER_TURNSTILE_SECRET:"fixture-secret",CUSTOMER_AUTH_EMAIL:{send:async m=>{sent.push(m);return {messageId:"fixture"}}}};
  const email="customer@example.invalid",password="A long test-only password 134",data={email,password,displayName:"Test Customer",acceptedTerms:true,termsVersion:"BRUA1-CUSTOMER-ACCOUNT-V1",challengeToken:"human"};
  const opts={verifyHuman:async(e,t)=>t==="human",screen:async()=>false,now:1796429000};
- const call=(path,body,cookie="",extra={},override={})=>customerRoute(new Request("https://brua1.com/api/customer/"+path,{method:body===undefined?"GET":"POST",headers:{Origin:"https://brua1.com","X-BruA1-Request":"1","Content-Type":"application/json","CF-Connecting-IP":"192.0.2.1",...(cookie?{Cookie:cookie}:{}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})}),{...env,...override},opts);
+ const call=(path,body,cookie="",extra={},override={},optOverride={})=>customerRoute(new Request("https://brua1.com/api/customer/"+path,{method:body===undefined?"GET":"POST",headers:{Origin:"https://brua1.com","X-BruA1-Request":"1","Content-Type":"application/json","CF-Connecting-IP":"192.0.2.1",...(cookie?{Cookie:cookie}:{}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})}),{...env,...override},{...opts,...optOverride});
  assert.equal((await call("config",undefined,"",{}, {CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED:"false"})).status,503);
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"},"",{Origin:"https://evil.invalid"})).status,403);
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"bot"})).status,403);
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"})).status,200);
  assert.equal(sent[0].from,"accounts@notify.brua1.com");const emailCode=sent[0].text.match(/[a-f0-9]{64}/)[0];
  const communityProof=await passwordRegister(adapter,{...data,emailCode,termsVersion:"BRUA1-FOUNDING-BETA-V2",adultConfirmed:true},opts.now);assert.equal(communityProof.status,400);
+ // Provider outages must never bypass password screening or consume verification proof.
+ const unavailable=await call("register",{...data,emailCode},"",{},{},{screen:async()=>{throw Error("fixture provider failure")}});
+ assert.equal(unavailable.status,503);assert.equal((await unavailable.json()).reference,"AUTH-SCREEN");
+ assert.equal(db.prepare("SELECT count(*) n FROM network_members").get().n,0);
+ assert.equal(db.prepare("SELECT count(*) n FROM network_email_challenges WHERE used_at IS NOT NULL").get().n,0);
+ const failedDB={...adapter,batch:async()=>{throw Error("fixture DB failure")}};
+ const failed=await call("register",{...data,emailCode},"",{},{NETWORK_DB:failedDB});assert.equal(failed.status,503);assert.equal((await failed.json()).reference,"AUTH-BACKEND");
  const res=await call("register",{...data,emailCode});assert.equal(res.status,201);const body=await res.json();assert.equal(body.sessionToken,undefined);
  const raw=res.headers.get("set-cookie");assert.match(raw,/__Host-brua1_customer=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict/);const c=raw.split(";")[0];
  assert.equal(db.prepare("SELECT COUNT(*) n FROM network_memberships").get().n,0);

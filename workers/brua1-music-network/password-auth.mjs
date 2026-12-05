@@ -12,7 +12,8 @@ const first=(db,sql,...a)=>stmt(db,sql,...a).first();
 const validCode=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 const emailOf=x=>{if(typeof x!=="string")return null;const e=x.trim().toLowerCase();return e.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/.test(e)&&!e.includes("..")?e:null;};
 const validPassword=p=>typeof p==="string"&&p.length>=15&&p.length<=128&&Buffer.byteLength(p)<=512;
-const derive=(password,salt)=>new Promise((resolve,reject)=>scrypt(password,Buffer.from(salt,"hex"),32,{N:32768,r:8,p:3,maxmem:64*1024*1024},(err,key)=>err?reject(err):resolve(hex(key))));
+export class PasswordRuntimeError extends Error {}
+const derive=async(password,salt)=>{try{return await new Promise((resolve,reject)=>scrypt(password,Buffer.from(salt,"hex"),32,{N:32768,r:8,p:3,maxmem:64*1024*1024},(err,key)=>err?reject(err):resolve(hex(key))));}catch{throw new PasswordRuntimeError("Password computation unavailable");}};
 const reject=(status,error)=>({status,data:{error}});
 const ok=(data,status=200)=>({status,data});
 export function passwordReady(env){return env.NETWORK_PASSWORD_AUTH_ENABLED==="true"&&typeof env.NETWORK_AUTH_EMAIL?.send==="function";}

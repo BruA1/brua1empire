@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword,scopedHash} from "./password-auth.mjs";
+import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword,scopedHash,PasswordRuntimeError} from "./password-auth.mjs";
 const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",TOKEN=/^[a-f0-9]{64}$/;
 const hash=x=>scopedHash(x,"customer");
 async function logout(db,raw,now){if(TOKEN.test(raw||""))await db.prepare("UPDATE network_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE token_hash=?").bind(now,hash(raw)).run();}
@@ -63,9 +63,12 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
    // Keep eligible and ineligible email responses identical, including sender failure.
    return r.status===503?response(200,{message:"If eligible, a verification email will arrive."}):response(r.status,r.data);
   }
-  if(p!=="/api/customer/login"&&await screen(x.password))return response(400,{error:"Choose a different password of at least 15 characters"});
+  if(p!=="/api/customer/login"){
+   try{if(await screen(x.password))return response(400,{error:"Choose a different password of at least 15 characters"});}
+   catch{return response(503,{error:"Password safety screening is temporarily unavailable. Please try again later.",reference:"AUTH-SCREEN"});}
+  }
   const r=p==="/api/customer/register"?await customerRegister(db,x,now):p==="/api/customer/reset"?await changePassword(db,x,now,null,"customer"):await passwordLogin(db,x,now,ip,"customer");
   if(r.status<400&&token)await logout(db,token,now);
   return sessionResponse(r,now);
- }catch{return response(503,{error:"Account service unavailable. Try again later."});}
+ }catch(e){return response(503,{error:"Account service unavailable. Try again later.",reference:e instanceof PasswordRuntimeError?"AUTH-KDF":"AUTH-BACKEND"});}
 }
