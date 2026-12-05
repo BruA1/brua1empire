@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
+import {productOffer,acceptProductOrder} from "../fulfillment/stripe-product-orders.mjs";
+const sha=x=>createHash("sha256").update(x).digest("hex");
+test("product assent binds exact approved terms and publishing schedule to verified buyer and immutable server price",async()=>{
+ const db=new DatabaseSync(":memory:");
+ for(const p of ["workers/brua1-music-network/schema.sql","fulfillment/commerce-schema-staging.sql","fulfillment/publishing-schedules-staging.sql","fulfillment/checkout-ledger-staging.sql","fulfillment/stripe-order-ledger.sql"])db.exec(readFileSync(p,"utf8"));
+ const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}};
+ const now=1796487211,id="11111111-1111-4111-8111-111111111111",token="a".repeat(64),other="b".repeat(64),terms="Fixture approved terms only",schedule="Fixture schedule only",version="BRUA1-LEGAL-APPROVED-FIXTURE",sv="FIXTURE-V1",pid="BRUA1-INS-0001";
+ for(const [mid,email,t] of [["buyer","buyer@example.invalid",token],["other","other@example.invalid",other]]){
+ db.prepare("INSERT INTO network_members(id,display_name,status,created_at) VALUES(?,?,'ACTIVE',?)").run(mid,mid,now);
+ db.prepare("INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) VALUES(?,?,?,?,?,?)").run(mid,email,"a".repeat(64),"b".repeat(32),now,now);
+ db.prepare("INSERT INTO customer_account_consents(member_id,terms_version,accepted_at) VALUES(?,?,?)").run(mid,"BRUA1-CUSTOMER-ACCOUNT-V1",now);
+ db.prepare("INSERT INTO network_sessions(token_hash,member_id,expires_at) VALUES(?,?,?)").run(scopedHash(t,"customer"),mid,now+3600);
+ }
+ db.prepare("INSERT INTO commerce_products(product_id,title,sale_enabled,rights_cleared,independent_qa_pass) VALUES(?,'Fixture Track',1,1,1)").run(pid);
+ for(const f of ["mp3","wav"])db.prepare("INSERT INTO commerce_audio_assets(product_id,format,r2_object_key,private_r2_qa_pass,independent_qa_pass,rights_cleared,size_bytes,content_sha256) VALUES(?,?,?,1,1,1,100,?)").run(pid,f,"fixture-"+f,"a".repeat(64));
+ db.prepare("INSERT INTO commerce_approved_terms VALUES(?,?,?,?)").run(version,sha(terms),terms,"fixture");
+ db.prepare("INSERT INTO commerce_publishing_schedules VALUES(?,?,?,?,?)").run(pid,sv,sha(schedule),schedule,"fixture");
+ const flags=["CHECKOUT_ROUTES_ENABLED","LIVE_CHECKOUT_ENABLED","LICENSE_ISSUANCE_ENABLED","REAL_AUDIO_DELIVERY_ENABLED","MERCHANT_IDENTITY_VERIFIED","FINAL_TERMS_PUBLISHED","OWNER_FINAL_GO_LIVE_SIGNOFF","RIGHTS_REVIEW_COMPLETED","DELIVERY_INTEGRATION_QA_PASS","PRODUCTION_STRIPE_QA_PASS","WEBHOOK_SIGNATURE_QA_PASS","REFUND_AND_DISPUTE_QA_PASS","BUYER_RECEIPT_SERVICE_QA_PASS","PRIVACY_AND_REFUND_POLICY_APPROVED","TAX_CONFIGURATION_VERIFIED","LOCAL_OCCUPATIONAL_LICENSE_VERIFIED"];
+ const env={...Object.fromEntries(flags.map(x=>[x,"true"])),STRIPE_ENVIRONMENT:"live",AGREEMENT_STATUS:"LEGAL_APPROVED",APPROVED_TERMS_VERSION:version,APPROVED_TERMS_SHA256:sha(terms),APPROVED_PUBLISHING_SCHEDULE_VERSION:sv,STRIPE_LIVE_SECRET:"sk_live_fixture",STRIPE_LIVE_WEBHOOK_SECRET:"whsec_fixture",ORDERS_DB:adapter,NETWORK_DB:adapter,INSTRUMENTAL_MASTERS:{}};
+ const req=(t=token,origin="https://brua1.com")=>new Request("https://brua1.com/api/stripe-product/offer",{method:"POST",headers:{Origin:origin,"X-BruA1-Request":"1",Cookie:"__Host-brua1_customer="+t}});
+ const input={id,productId:pid,tier:"premium",accepted:true};
+ const o=await productOffer(req(),env,input,{now});assert.equal(o.priceCents,5999);assert.deepEqual(o.formats,["mp3","wav"]);assert.equal(o.termsText,terms);assert.equal(o.scheduleText,schedule);
+ const assent={...input,offerHash:o.offerHash,priceCents:1,buyerEmail:"forged@example.invalid"};
+ await assert.rejects(acceptProductOrder(req(),{...env,LIVE_CHECKOUT_ENABLED:"false"},assent,{now}));
+ await assert.rejects(acceptProductOrder(req(""),env,assent,{now}));
+ await assert.rejects(acceptProductOrder(req(token,"https://evil.invalid"),env,assent,{now}));
+ await assert.rejects(acceptProductOrder(req(),env,{...assent,accepted:false},{now}));
+ await assert.rejects(acceptProductOrder(req(),env,{...assent,offerHash:"0".repeat(64)},{now}));
+ const a=await acceptProductOrder(req(),env,assent,{now});assert.equal(a.priceCents,5999);assert.equal(a.paymentCreated,false);
+ assert.deepEqual(await acceptProductOrder(req(),env,assent,{now:now+1}),a);
+ await assert.rejects(acceptProductOrder(req(other),env,assent,{now}));
+ const row=db.prepare("SELECT * FROM stripe_product_orders").get();assert.equal(row.buyer_email,"buyer@example.invalid");assert.equal(row.terms_text,terms);assert.equal(row.schedule_text,schedule);
+ assert.throws(()=>db.exec("UPDATE stripe_product_orders SET subtotal=2999,tier='basic'"));
+ db.exec("UPDATE stripe_product_orders SET status='REVOKED'");assert.throws(()=>db.exec("UPDATE stripe_product_orders SET status='PAID'"));
+ await assert.rejects(acceptProductOrder(req(),env,assent,{now}));
+ db.close();
+});
