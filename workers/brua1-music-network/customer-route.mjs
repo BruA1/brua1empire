@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword,scopedHash,PasswordRuntimeError} from "./password-auth.mjs";
+import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword,scopedHash,PasswordRuntimeError,legacyCustomerMember,customerLink} from "./password-auth.mjs";
 const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",TOKEN=/^[a-f0-9]{64}$/;
 const hash=x=>scopedHash(x,"customer");
 async function logout(db,raw,now){if(TOKEN.test(raw||""))await db.prepare("UPDATE network_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE token_hash=?").bind(now,hash(raw)).run();}
@@ -53,13 +53,15 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  let x;try{x=await read(request)}catch{return response(400,{error:"Invalid request"})}
  try{
   if(p==="/api/customer/logout"){if(token)await logout(db,token,now);return response(200,{loggedOut:true},cookie("",0));}
-  if(!["/api/customer/email-code","/api/customer/register","/api/customer/login","/api/customer/reset"].includes(p))return response(404,{error:"Not found"});
+  if(!["/api/customer/email-code","/api/customer/register","/api/customer/link","/api/customer/login","/api/customer/reset"].includes(p))return response(404,{error:"Not found"});
   if(!await verifyHuman(env,x.challengeToken))return response(403,{error:"Human verification required"});
   const ip=request.headers.get("CF-Connecting-IP")||"unknown";
   if(p==="/api/customer/email-code"){
-   if(!["signup","reset"].includes(x.purpose))return response(400,{error:"Invalid request"});
+   if(!["signup","reset","upgrade"].includes(x.purpose))return response(400,{error:"Invalid request"});
+   const legacy=x.purpose==="upgrade"?await legacyCustomerMember(db,x.accessKey):null;
+   if(x.purpose==="upgrade"&&!legacy)return response(401,{error:"Existing member access required"});
    const adapter={send:async m=>{const r=await env.CUSTOMER_AUTH_EMAIL.send({...m,from:"accounts@notify.brua1.com"});if(!r?.messageId)throw Error("Email acceptance unavailable")}};
-   const r=await emailChallenge(db,{...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:adapter},x,now,ip,null,"customer");
+   const r=await emailChallenge(db,{...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:adapter},x,now,ip,legacy?.id||null,"customer");
    // Keep eligible and ineligible email responses identical, including sender failure.
    return r.status===503?response(200,{message:"If eligible, a verification email will arrive."}):response(r.status,r.data);
   }
@@ -67,7 +69,7 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
    try{if(await screen(x.password))return response(400,{error:"Choose a different password of at least 15 characters"});}
    catch{return response(503,{error:"Password safety screening is temporarily unavailable. Please try again later.",reference:"AUTH-SCREEN"});}
   }
-  const r=p==="/api/customer/register"?await customerRegister(db,x,now):p==="/api/customer/reset"?await changePassword(db,x,now,null,"customer"):await passwordLogin(db,x,now,ip,"customer");
+  const r=p==="/api/customer/register"?await customerRegister(db,x,now):p==="/api/customer/link"?await customerLink(db,x,now):p==="/api/customer/reset"?await changePassword(db,x,now,null,"customer"):await passwordLogin(db,x,now,ip,"customer");
   if(r.status<400&&token)await logout(db,token,now);
   return sessionResponse(r,now);
  }catch(e){return response(503,{error:"Account service unavailable. Try again later.",reference:e instanceof PasswordRuntimeError?"AUTH-KDF":"AUTH-BACKEND"});}

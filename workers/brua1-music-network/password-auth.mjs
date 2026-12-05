@@ -27,7 +27,8 @@ export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="ne
  const result=await stmt(db,"INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM network_email_challenges WHERE email=? AND created_at>?)<3 AND (SELECT COUNT(*) FROM network_email_challenges WHERE ip_hash=? AND created_at>?)<8 AND (SELECT COUNT(*) FROM network_email_challenges WHERE created_at>?)<50",id,email,purpose,memberId,scopedHash(code,scope),ipHash,now,now+900,email,now-3600,ipHash,now-3600,now-86400).run();
  if(result.meta?.changes!==1)return reject(429,"Too many requests; try later");
  const existing=await first(db,"SELECT member_id FROM network_password_accounts WHERE email=?",email);
- const eligible=purpose==="reset"?!!existing:!existing;
+ const linked=purpose==="upgrade"?await first(db,"SELECT member_id FROM network_password_accounts WHERE member_id=?",memberId):null;
+ const eligible=purpose==="reset"?!!existing:!existing&&!linked;
  if(eligible){
   try{await env.NETWORK_AUTH_EMAIL.send({from:"accounts@brua1.com",to:email,subject:"Your BruA1 verification code",text:"Enter this code on BruA1.com within 15 minutes. Do not share it with anyone.\n\n"+code+"\n\nIf you did not request this code, ignore this message."});}
   catch{return reject(503,"Verification email could not be sent");}
@@ -55,6 +56,29 @@ export async function customerRegister(db,input,now){
  if(rows[0]?.meta?.changes!==1)return reject(409,"Registration unavailable; sign in or request a new code");
  if(rows.some(r=>r.meta?.changes!==1))throw Error("Registration incomplete");
  return ok({sessionToken,expiresAt},201);
+}
+// Preserve legacy account identity, entitlements, profile and access key.
+export async function legacyCustomerMember(db,key){
+ if(!validCode(key))return null;
+ return first(db,"SELECT m.id FROM network_login_keys k JOIN network_members m ON m.id=k.member_id JOIN network_memberships s ON s.member_id=m.id WHERE k.key_hash=? AND k.revoked_at IS NULL AND m.status='ACTIVE'",hash(key));
+}
+export async function customerLink(db,input,now){
+ const email=emailOf(input.email),key=input.accessKey;
+ if(!email||!validPassword(input.password)||!validCode(key)||input.acceptedTerms!==true||input.termsVersion!==CUSTOMER_TERMS)return reject(400,"Valid access key, email, password and consent required");
+ const member=await legacyCustomerMember(db,key);
+ if(!member)return reject(401,"Existing member access required");
+ const id=member.id,proof=await challenge(db,email,"upgrade",input.emailCode,now,id,"customer");
+ if(!proof)return reject(400,"Invalid or expired verification code");
+ const salt=random(16),digest=await derive(input.password,salt),sessionToken=random(),expiresAt=now+43200;
+ const rows=await db.batch([
+  stmt(db,"INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) SELECT m.id,?,?,?,?,? FROM network_members m WHERE m.id=? AND m.status='ACTIVE' AND EXISTS(SELECT 1 FROM network_login_keys WHERE key_hash=? AND member_id=m.id AND revoked_at IS NULL) AND EXISTS(SELECT 1 FROM network_email_challenges WHERE id=? AND used_at IS NULL AND expires_at>?) AND NOT EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=m.id OR email=?)",email,digest,salt,now,now,id,hash(key),proof.id,now,email),
+  stmt(db,"INSERT INTO customer_account_consents(member_id,terms_version,accepted_at) SELECT member_id,?,? FROM network_password_accounts WHERE member_id=? AND password_hash=?",CUSTOMER_TERMS,now,id,digest),
+  stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,member_id,? FROM network_password_accounts WHERE member_id=? AND password_hash=?",scopedHash(sessionToken,"customer"),expiresAt,id,digest),
+  stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE id=? AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,proof.id,id,digest)
+ ]);
+ if(rows[0]?.meta?.changes!==1)return reject(409,"Account already linked or verification unavailable");
+ if(rows.some(row=>row.meta?.changes!==1))throw Error("Account link incomplete");
+ return ok({sessionToken,expiresAt});
 }
 export async function passwordRegister(db,input,now){
  const email=emailOf(input.email),name=typeof input.displayName==="string"?input.displayName.trim():"";
@@ -105,7 +129,7 @@ export async function changePassword(db,input,now,memberId=null,scope="network")
   stmt(db,"INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) SELECT id,?,?,?,?,? FROM network_members WHERE id=? AND status='ACTIVE' AND "+guard+" AND NOT EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? OR email=?)",email,digest,salt,now,now,id,proof.id,now,id,email):
   stmt(db,"UPDATE network_password_accounts SET password_hash=?,salt=?,updated_at=? WHERE member_id=? AND email=? AND "+guard+" AND EXISTS(SELECT 1 FROM network_members WHERE id=? AND status='ACTIVE')",digest,salt,now,id,email,proof.id,now,id),
   stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE id=? AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,proof.id,id,digest),
-  stmt(db,"UPDATE network_login_keys SET revoked_at=COALESCE(revoked_at,?) WHERE member_id=? AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,id,id,digest),
+  stmt(db,"UPDATE network_login_keys SET revoked_at=COALESCE(revoked_at,?) WHERE member_id=? AND ? != 'customer' AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,id,scope,id,digest),
   stmt(db,"UPDATE network_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE member_id=? AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,id,id,digest),
   stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,member_id,? FROM network_password_accounts WHERE member_id=? AND password_hash=?",sessionHash,expiresAt,id,digest),
   stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE email=? AND used_at IS NULL AND EXISTS(SELECT 1 FROM network_password_accounts WHERE member_id=? AND password_hash=?)",now,email,id,digest)];

@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {customerRoute,sessionFrom,breached} from "../workers/brua1-music-network/customer-route.mjs";
 import {emailChallenge,passwordRegister,passwordLogin,scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
-import {networkRoute} from "../workers/brua1-music-network/index.mjs";
+import {login as legacyLogin} from "../workers/brua1-music-network/auth.mjs";
 test("customer registration and secure cookie lifecycle without community enrollment",async()=>{
  const db=new DatabaseSync(":memory:");db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));
  const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}},batch:async xs=>{db.exec("BEGIN");try{const out=[];for(const s of xs)out.push(await s.run());db.exec("COMMIT");return out}catch(e){db.exec("ROLLBACK");throw e}}};
@@ -63,6 +63,34 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal((await call("login",{...data,password})).status,401);
  assert.equal((await call("me",undefined,resetCookie)).status,200);
  assert.equal((await call("logout",{},resetCookie)).status,200);assert.equal((await call("me",undefined,resetCookie)).status,401);
+ // Existing membership linking requires proof of the exact legacy key and email.
+ const legacyId="existing-member",legacyKey="a".repeat(64),otherId="other-member",otherKey="b".repeat(64),legacyEmail="legacy@example.invalid";
+ for(const [id,key] of [[legacyId,legacyKey],[otherId,otherKey]]){
+  db.prepare("INSERT INTO network_members(id,display_name,status,created_at) VALUES(?,?,'ACTIVE',?)").run(id,"Existing member",opts.now);
+  db.prepare("INSERT INTO network_memberships(member_id,status,access_until,updated_at) VALUES(?,'TRIAL',?,?)").run(id,opts.now+86400,opts.now);
+  db.prepare("INSERT INTO network_login_keys(key_hash,member_id,created_at) VALUES(?,?,?)").run(createHash("sha256").update(key).digest("hex"),id,opts.now);
+ }
+ const linkData={...data,email:legacyEmail,accessKey:legacyKey};
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"upgrade",accessKey:"c".repeat(64),challengeToken:"human"})).status,401);
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"upgrade",accessKey:legacyKey,challengeToken:"human"})).status,200);
+ const linkCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"upgrade",accessKey:otherKey,challengeToken:"human"})).status,200);
+ const otherCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ assert.equal((await call("link",{...linkData,accessKey:otherKey,emailCode:linkCode})).status,400);
+ assert.equal((await call("register",{...linkData,emailCode:linkCode})).status,400);
+ const linked=await call("link",{...linkData,emailCode:linkCode});assert.equal(linked.status,200);
+ assert.equal(db.prepare("SELECT member_id FROM network_password_accounts WHERE email=?").get(legacyEmail).member_id,legacyId);
+ assert.equal((await call("link",{...linkData,accessKey:otherKey,emailCode:otherCode})).status,409);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_members").get().n,3);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_memberships").get().n,2);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_password_accounts").get().n,2);
+ assert.ok(await legacyLogin(adapter,legacyKey,opts.now));
+ assert.ok(await legacyLogin(adapter,otherKey,opts.now));
+ assert.equal((await call("link",{...linkData,emailCode:linkCode})).status,400);
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"reset",challengeToken:"human"})).status,200);
+ const linkedReset=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ const linkedChange=await call("reset",{...linkData,emailCode:linkedReset,password:newPassword});assert.equal(linkedChange.status,200);
+ assert.ok(await legacyLogin(adapter,legacyKey,opts.now));
  // Count failed and successful email attempts together; reserve capacity for other account email.
  const n=db.prepare("SELECT COUNT(*) n FROM network_email_challenges").get().n;
  for(let i=n;i<50;i++)db.prepare("INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) VALUES(?,?, 'signup',NULL,?,?,?,?)").run("quota-"+i,"quota"+i+"@example.invalid",createHash("sha256").update("quota-"+i).digest("hex"),"f".repeat(64),opts.now,opts.now+900);
