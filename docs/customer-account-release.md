@@ -9,3 +9,7 @@ Normalize email consistently (trim whitespace and lowercase), enforce database-l
 ### Existing member linking implementation
 
 The storefront linking endpoint requires the original active access key and an email proof scoped to that member, with normal screening and rate limits. It does not create memberships or change entitlements. An already-used email or linked member is rejected atomically. A conflict requires private reconciliation, not automatic merging. Customer password reset revokes sessions but preserves legacy access keys until a reviewed community migration is complete. Existing community code remains unchanged. This is a transitional dual sign-in method for one identity, not a second account.
+
+### External email delivery evidence (Dec 4)
+
+A single non-credential QA email from the customer sending subdomain was accepted by Cloudflare's structured sending API for the owner-controlled connected Gmail inbox, which was absent from the verified-destination list. Gmail independently confirmed receipt in Inbox. The Worker-specific verification-code send to a new recipient remains to be verified; the owner pilot is still restricted to its original address. Local-only workerd/D1 runtime coverage expanded for legacy linking, same-email conflict, replay, and legacy access preservation. No production identity changes.
