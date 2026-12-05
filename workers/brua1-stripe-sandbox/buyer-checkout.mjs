@@ -15,11 +15,13 @@ async function buyer(req,env,now){
  const token=sessionFrom(req);if(!token)return null;
  return get(env.NETWORK_DB,"SELECT m.id,a.email FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id JOIN customer_account_consents c ON c.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at IS NOT NULL",scopedHash(token,"customer"),now);
 }
+class StripeTestError extends Error{constructor(reference){super("Stripe test unavailable");this.reference=reference;}}
 export function sandboxStripe(env,transport=fetch){
- if(typeof env.STRIPE_TEST_SECRET!=="string"||!/^(sk|rk)_test_/.test(env.STRIPE_TEST_SECRET))throw Error("Test Stripe credential required");
+ if(typeof env.STRIPE_TEST_SECRET!=="string"||!/^(sk|rk)_test_/.test(env.STRIPE_TEST_SECRET))throw new StripeTestError("STRIPE-KEY-FORMAT");
  const call=async(path,body,key)=>{
   const r=await transport("https://api.stripe.com/v1/"+path,{method:body?"POST":"GET",redirect:"manual",headers:{Authorization:"Bearer "+env.STRIPE_TEST_SECRET,...(body?{"Content-Type":"application/x-www-form-urlencoded","Idempotency-Key":key}:{})},...(body?{body}:{})});
-  if(!r.ok)throw Error("Stripe unavailable");const x=await r.json();if(x.livemode!==false)throw Error("Not a test object");return x;
+  if(!r.ok){let e;try{e=(await r.json()).error}catch{}const code=typeof e?.code==="string"&&/^[a-z0-9_]{1,64}$/.test(e.code)?e.code:"unknown";const param=typeof e?.param==="string"&&/^[a-z0-9_\[\]]{1,100}$/.test(e.param)?e.param:"none";throw new StripeTestError("STRIPE-"+r.status+"-"+code+"-"+param);}
+  const x=await r.json();if(x.livemode!==false)throw new StripeTestError("STRIPE-NOT-TEST");return x;
  };
  return {create:(order)=>call("checkout/sessions",new URLSearchParams({mode:"payment",customer_email:order.email,client_reference_id:order.id,"metadata[environment]":"sandbox","metadata[test_purpose]":"buyer_checkout","metadata[order_id]":order.id,"metadata[terms_hash]":order.terms_hash,"line_items[0][price_data][currency]":"usd","line_items[0][price_data][unit_amount]":String(order.subtotal),"line_items[0][price_data][product_data][name]":"BruA1 synthetic "+order.tier+" license test","line_items[0][quantity]":"1","automatic_tax[enabled]":"true",success_url:ORIGIN+"/stripe-pilot?result=return&order="+order.id,cancel_url:ORIGIN+"/stripe-pilot?result=cancel&order="+order.id}),"brua1-sandbox-"+order.id),retrieve:id=>call("checkout/sessions/"+encodeURIComponent(id)+"?expand%5B%5D=payment_intent.latest_charge&expand%5B%5D=line_items")};
 }
@@ -73,5 +75,5 @@ export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000)
    return new Response(text,{headers:{"Cache-Control":"no-store","Content-Type":"text/plain; charset=utf-8","Content-Disposition":"attachment; filename=BRUA1-SYNTHETIC-TEST-LICENSE.txt","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
   }
   return reply(200,{orderId:o.id,status:"PAID_TEST",testOnly:true,fulfillment:false});
- }catch{return reply(503,{error:"Test checkout unavailable"});}
+ }catch(e){const ref=e instanceof StripeTestError?e.reference:"CHECKOUT-BACKEND";return reply(503,{error:"Test checkout unavailable ("+ref+")",reference:ref});}
 }
