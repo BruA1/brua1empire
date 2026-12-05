@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
-import {buyerTestCheckout,testTerms,sandboxStripe} from "../workers/brua1-stripe-sandbox/buyer-checkout.mjs";
+import {buyerTestCheckout,testTerms,sandboxStripe,buyerVerifiedEvent} from "../workers/brua1-stripe-sandbox/buyer-checkout.mjs";
 test("test checkout binds server price and exact assent to verified buyer, rejects tampering and revokes refunded order",async()=>{
  const db=new DatabaseSync(":memory:");
  db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec(readFileSync("workers/brua1-stripe-sandbox/buyer-schema.sql","utf8"));
@@ -17,7 +17,7 @@ test("test checkout binds server price and exact assent to verified buyer, rejec
  }
  const env={NETWORK_DB:adapter,ORDERS_DB:adapter,STRIPE_BUYER_TEST_ENABLED:"true",LIVE_CHECKOUT_ENABLED:"false",STRIPE_TEST_OWNER_EMAIL:email};
  let creates=0,retrieves=0,session;
- const stripe={create:async o=>{creates++;assert.equal(o.subtotal,2999);assert.equal(o.email,email);session={id:"cs_test_fixture",livemode:false,mode:"payment",client_reference_id:o.id,metadata:{environment:"sandbox",order_id:o.id,terms_hash:o.terms_hash},amount_subtotal:o.subtotal,currency:"usd",url:"https://checkout.stripe.com/c/pay/cs_test_fixture",customer_details:{email},status:"complete",payment_status:"paid",amount_total:3299,total_details:{amount_tax:300,amount_discount:0,amount_shipping:0},automatic_tax:{enabled:true,status:"complete"},payment_intent:{id:"pi_fixture",livemode:false,status:"succeeded",amount_received:3299,currency:"usd",latest_charge:{livemode:false,paid:true,captured:true,refunded:false,disputed:false,amount_refunded:0,amount:3299,currency:"usd"}},line_items:{has_more:false,data:[{quantity:1,amount_subtotal:2999,currency:"usd"}]}};return session;},retrieve:async()=>{retrieves++;return session;}};
+ const stripe={create:async o=>{creates++;assert.equal(o.subtotal,2999);assert.equal(o.email,email);session={id:"cs_test_fixture",livemode:false,mode:"payment",client_reference_id:o.id,metadata:{environment:"sandbox",test_purpose:"buyer_checkout",order_id:o.id,terms_hash:o.terms_hash},amount_subtotal:o.subtotal,currency:"usd",url:"https://checkout.stripe.com/c/pay/cs_test_fixture",customer_details:{email},status:"complete",payment_status:"paid",amount_total:3299,total_details:{amount_tax:300,amount_discount:0,amount_shipping:0},automatic_tax:{enabled:true,status:"complete"},payment_intent:{id:"pi_fixture",livemode:false,status:"succeeded",amount_received:3299,currency:"usd",latest_charge:{livemode:false,paid:true,captured:true,refunded:false,disputed:false,amount_refunded:0,amount:3299,currency:"usd"}},line_items:{has_more:false,data:[{quantity:1,amount_subtotal:2999,currency:"usd"}]}};return session;},retrieve:async()=>{retrieves++;return session;}};
  const call=(path,x,t=token,override={},headers={})=>buyerTestCheckout(new Request("https://brua1.com/api/stripe-test/"+path,{method:"POST",headers:{Origin:"https://brua1.com","X-BruA1-Request":"1","Content-Type":"application/json",Cookie:"__Host-brua1_customer="+t,...headers},body:JSON.stringify(x)}),{...env,...override},{now,stripe});
  const data={id,tier:"basic",accepted:true,termsHash:testTerms.sha256,subtotal:1,email:"forged@example.invalid"};
  assert.equal((await call("create",data,token,{LIVE_CHECKOUT_ENABLED:"true"})).status,503);
@@ -32,12 +32,23 @@ test("test checkout binds server price and exact assent to verified buyer, rejec
  assert.equal((await call("reconcile",{id},other)).status,403);assert.equal(retrieves,1);
  session.payment_status="unpaid";assert.equal((await call("reconcile",{id})).status,409);session.payment_status="paid";
  session.amount_total=1;assert.equal((await call("reconcile",{id})).status,409);session.amount_total=3299;
+ const evt={id:"evt_buyer_fixture",livemode:false,type:"checkout.session.completed",data:{object:{object:"checkout.session",id:session.id,livemode:false,metadata:session.metadata}}};
+ assert.equal((await buyerVerifiedEvent(evt,env,{stripe,now})).status,200);
+ assert.equal((await (await buyerVerifiedEvent(evt,env,{stripe,now})).json()).duplicate,true);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM stripe_buyer_test_events").get().n,1);
  assert.equal((await call("reconcile",{id})).status,200);assert.equal((await call("reconcile",{id})).status,200);
  assert.equal(db.prepare("SELECT status FROM stripe_buyer_test_orders").get().status,"PAID_TEST");
  assert.equal((await call("document",{id},other)).status,403);
  for(let n=0;n<3;n++){const r=await call("document",{id});assert.equal(r.status,200);assert.match(await r.text(),/TEST ONLY \/ NO RIGHTS GRANTED/);}
  assert.equal((await call("document",{id})).status,403);
- session.payment_intent.latest_charge.refunded=true;assert.equal((await call("reconcile",{id})).status,409);
+ assert.equal((await call("audio",{id,format:"mp3"},other)).status,403);
+ assert.equal((await call("audio",{id,format:"wav"})).status,403);
+ for(let n=0;n<3;n++){const r=await call("audio",{id,format:"mp3"});assert.equal(r.status,200);assert.equal(r.headers.get("content-type"),"audio/mpeg");assert.equal((await r.arrayBuffer()).byteLength,648);}
+ assert.equal((await call("audio",{id,format:"mp3"})).status,403);
+ session.payment_intent.latest_charge.refunded=true;
+ const refund={id:"evt_refund_fixture",type:"charge.refunded",livemode:false,data:{object:{livemode:false,payment_intent:session.payment_intent.id}}};
+ assert.equal((await buyerVerifiedEvent(refund,env,{stripe,now})).status,200);
+ assert.equal((await call("audio",{id,format:"mp3"})).status,404);assert.equal((await call("reconcile",{id})).status,404);
  assert.equal(db.prepare("SELECT status FROM stripe_buyer_test_orders").get().status,"REVOKED");
  assert.throws(()=>sandboxStripe({STRIPE_TEST_SECRET:"sk_live_fake"}));
  db.close();

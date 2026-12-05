@@ -1,5 +1,6 @@
 // Test-only checkout foundation. No live keys, real licenses or private music bindings.
 import {createHash} from "node:crypto";
+import {syntheticAudio} from "./synthetic-audio.mjs";
 import {sessionFrom} from "../brua1-music-network/customer-route.mjs";
 import {scopedHash} from "../brua1-music-network/password-auth.mjs";
 const ORIGIN="https://brua1.com";
@@ -29,6 +30,41 @@ function validPaid(s,o){
  const pi=s.payment_intent,c=pi?.latest_charge,l=s.line_items?.data;
  return s.livemode===false&&s.id===o.session_id&&s.mode==="payment"&&s.client_reference_id===o.id&&s.metadata?.environment==="sandbox"&&s.metadata.order_id===o.id&&s.metadata.terms_hash===o.terms_hash&&s.customer_details?.email?.trim().toLowerCase()===o.email&&s.status==="complete"&&s.payment_status==="paid"&&s.currency==="usd"&&s.amount_subtotal===o.subtotal&&Number.isSafeInteger(s.total_details?.amount_tax)&&s.total_details.amount_tax>=0&&s.amount_total===o.subtotal+s.total_details.amount_tax&&s.total_details.amount_discount===0&&s.total_details.amount_shipping===0&&s.automatic_tax?.enabled===true&&s.automatic_tax.status==="complete"&&pi?.livemode===false&&pi.status==="succeeded"&&pi.amount_received===s.amount_total&&pi.currency==="usd"&&c?.livemode===false&&c.paid===true&&c.captured===true&&c.refunded===false&&c.disputed===false&&c.amount_refunded===0&&c.amount===s.amount_total&&c.currency==="usd"&&typeof pi.id==="string"&&pi.id.startsWith("pi_")&&l?.length===1&&s.line_items.has_more===false&&l[0].quantity===1&&l[0].amount_subtotal===o.subtotal&&l[0].currency==="usd";
 }
+// Reconcile against Stripe itself; signed events are notifications, not payment proof.
+async function reconcile(db,o,provider,now){
+ const s=await provider.retrieve(o.session_id);
+ if(!validPaid(s,o)){
+  if(o.status==="PAID_TEST")await stmt(db,"UPDATE stripe_buyer_test_orders SET status='REVOKED' WHERE id=? AND member_id=? AND status='PAID_TEST'",o.id,o.member_id).run();
+  return {status:o.status==="PAID_TEST"?"revoked":"unpaid",s};
+ }
+ await stmt(db,"UPDATE stripe_buyer_test_orders SET status='PAID_TEST',payment_intent=?,paid_at=?,total=?,tax=? WHERE id=? AND member_id=? AND session_id=? AND status='PENDING'",s.payment_intent.id,now,s.amount_total,s.total_details.amount_tax,o.id,o.member_id,o.session_id).run();
+ const paid=await get(db,"SELECT status,payment_intent,total FROM stripe_buyer_test_orders WHERE id=? AND member_id=?",o.id,o.member_id);
+ return {status:paid?.status==="PAID_TEST"&&paid.payment_intent===s.payment_intent.id&&paid.total===s.amount_total?"paid":paid?.status==="REVOKED"?"revoked":"unpaid",s};
+}
+// Called ONLY by the existing raw-body Stripe signature-verified dispatcher.
+export async function buyerVerifiedEvent(e,env,{stripe,now=Math.floor(Date.now()/1000)}={}){
+ if(env.LIVE_CHECKOUT_ENABLED!=="false"||!env.ORDERS_DB||e?.livemode!==false||!/^evt_[A-Za-z0-9_]+$/.test(e.id||""))return reply(400,{error:"Invalid test event"});
+ const x=e.data?.object,db=env.ORDERS_DB;
+ const checkout=["checkout.session.completed","checkout.session.async_payment_succeeded","checkout.session.async_payment_failed"].includes(e.type);
+ const charge=["charge.refunded","charge.dispute.created","charge.dispute.closed"].includes(e.type);
+ if(!checkout&&!charge)return reply(200,{received:true,ignored:true});
+ try{
+  if(await get(db,"SELECT event_id FROM stripe_buyer_test_events WHERE event_id=?",e.id))return reply(200,{received:true,duplicate:true});
+  let o;
+  if(checkout){
+   if(x?.object!=="checkout.session"||x.livemode!==false||x.metadata?.test_purpose!=="buyer_checkout")return reply(200,{received:true,ignored:true});
+   o=await get(db,"SELECT * FROM stripe_buyer_test_orders WHERE id=? AND session_id=? AND terms_hash=?",x.metadata.order_id||"",x.id||"",x.metadata.terms_hash||"");
+   if(!o)return reply(503,{error:"Order binding pending"});
+  }else{
+   if(x?.livemode!==false||typeof x.payment_intent!=="string")return reply(200,{received:true,ignored:true});
+   o=await get(db,"SELECT * FROM stripe_buyer_test_orders WHERE payment_intent=?",x.payment_intent);
+   if(!o)return reply(200,{received:true,ignored:true});
+  }
+  const r=o.status==="REVOKED"?{status:"revoked"}:await reconcile(db,o,stripe||sandboxStripe(env),now);
+  await stmt(db,"INSERT INTO stripe_buyer_test_events(event_id,order_id,event_type,disposition,received_at) VALUES(?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING",e.id,o.id,e.type,r.status,now).run();
+  return reply(200,{received:true,testOnly:true,disposition:r.status});
+ }catch{return reply(503,{error:"Test event reconciliation unavailable"});}
+}
 export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000),stripe}={}){
  const u=new URL(req.url);
  if(u.origin!==ORIGIN||req.method!=="POST"||req.headers.get("Origin")!==ORIGIN||req.headers.get("X-BruA1-Request")!=="1"||req.headers.get("Sec-Fetch-Site")==="cross-site")return reply(403,{error:"Origin rejected"});
@@ -55,17 +91,20 @@ export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000)
    if(o?.session_id!==s.id)return reply(409,{error:"Session conflict"});
    return reply(200,{orderId:x.id,sessionId:s.id,url:s.url,testOnly:true});
   }
-  if(!["/api/stripe-test/reconcile","/api/stripe-test/document"].includes(u.pathname))return reply(404,{error:"Not found"});
+  if(!["/api/stripe-test/reconcile","/api/stripe-test/document","/api/stripe-test/audio"].includes(u.pathname))return reply(404,{error:"Not found"});
   const o=await get(db,"SELECT * FROM stripe_buyer_test_orders WHERE id=? AND member_id=?",x.id,user.id);
   if(!o?.session_id||o.email!==user.email||o.status==="REVOKED")return reply(404,{error:"Order unavailable"});
-  const s=await (stripe||sandboxStripe(env)).retrieve(o.session_id);
-  if(!validPaid(s,o)){
-   if(o.status==="PAID_TEST")await stmt(db,"UPDATE stripe_buyer_test_orders SET status='REVOKED' WHERE id=? AND member_id=? AND status='PAID_TEST'",o.id,user.id).run();
-   return reply(409,{error:"Payment not verified"});
+  const reconciliation=await reconcile(db,o,stripe||sandboxStripe(env),now),s=reconciliation.s;
+  if(reconciliation.status!=="paid")return reply(409,{error:"Payment not verified"});
+  if(u.pathname==="/api/stripe-test/audio"){
+   const format=x.format;
+   if(format!=="mp3"&&(format!=="wav"||o.tier==="basic"))return reply(403,{error:"Format not included in test tier"});
+   if(hash(o.terms_text)!==o.terms_hash)return reply(409,{error:"Agreement mismatch"});
+   const bytes=syntheticAudio(format);
+   const claim=await stmt(db,"INSERT INTO stripe_buyer_test_audio(order_id,format,uses) SELECT id,?,1 FROM stripe_buyer_test_orders WHERE id=? AND member_id=? AND status='PAID_TEST' AND paid_at>? AND (?='mp3' OR tier IN ('premium','unlimited')) ON CONFLICT(order_id,format) DO UPDATE SET uses=uses+1 WHERE uses<3 RETURNING uses",format,o.id,user.id,now-86400,format).first();
+   if(!claim)return reply(403,{error:"Test audio unavailable"});
+   return new Response(bytes,{headers:{"Cache-Control":"no-store","Content-Type":format==="mp3"?"audio/mpeg":"audio/wav","Content-Disposition":"attachment; filename=BRUA1-SYNTHETIC-TEST-TONE."+format,"X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
   }
-  await stmt(db,"UPDATE stripe_buyer_test_orders SET status='PAID_TEST',payment_intent=?,paid_at=?,total=?,tax=? WHERE id=? AND member_id=? AND session_id=? AND status='PENDING'",s.payment_intent.id,now,s.amount_total,s.total_details.amount_tax,o.id,user.id,o.session_id).run();
-  const paid=await get(db,"SELECT status,payment_intent,total FROM stripe_buyer_test_orders WHERE id=? AND member_id=?",o.id,user.id);
-  if(paid?.status!=="PAID_TEST"||paid.payment_intent!==s.payment_intent.id||paid.total!==s.amount_total)return reply(409,{error:"Ledger conflict"});
   if(u.pathname==="/api/stripe-test/document"){
    // Only the authenticated buyer can claim the synthetic document, after fresh provider verification.
    if(hash(o.terms_text)!==o.terms_hash)return reply(409,{error:"Agreement mismatch"});
@@ -74,6 +113,6 @@ export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000)
    const text=["BRUA1 LLC — TEST ONLY / NO RIGHTS GRANTED","Order: "+o.id,"Tier: "+o.tier,"Verified test payment: "+(s.amount_total/100).toFixed(2)+" USD","Agreement hash: "+o.terms_hash,"Accepted UTC: "+new Date(o.accepted_at*1000).toISOString(),o.terms_text].join("\n");
    return new Response(text,{headers:{"Cache-Control":"no-store","Content-Type":"text/plain; charset=utf-8","Content-Disposition":"attachment; filename=BRUA1-SYNTHETIC-TEST-LICENSE.txt","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
   }
-  return reply(200,{orderId:o.id,status:"PAID_TEST",testOnly:true,fulfillment:false});
+  return reply(200,{orderId:o.id,status:"PAID_TEST",testOnly:true,fulfillment:false,formats:o.tier==="basic"?["mp3"]:["mp3","wav"]});
  }catch(e){const ref=e instanceof StripeTestError?e.reference:"CHECKOUT-BACKEND";return reply(503,{error:"Test checkout unavailable ("+ref+")",reference:ref});}
 }

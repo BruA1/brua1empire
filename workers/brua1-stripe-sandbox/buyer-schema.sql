@@ -9,3 +9,10 @@ CREATE TABLE IF NOT EXISTS stripe_buyer_test_orders(
  paid_at INTEGER, total INTEGER, tax INTEGER,
  document_uses INTEGER NOT NULL DEFAULT 0 CHECK(document_uses BETWEEN 0 AND 3)
 );
+
+CREATE TABLE IF NOT EXISTS stripe_buyer_test_audio(
+ order_id TEXT NOT NULL REFERENCES stripe_buyer_test_orders(id),format TEXT NOT NULL CHECK(format IN ('mp3','wav')),uses INTEGER NOT NULL CHECK(uses BETWEEN 1 AND 3),PRIMARY KEY(order_id,format)
+);
+CREATE TABLE IF NOT EXISTS stripe_buyer_test_events(
+ event_id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES stripe_buyer_test_orders(id),event_type TEXT NOT NULL,disposition TEXT NOT NULL CHECK(disposition IN ('paid','unpaid','revoked')),received_at INTEGER NOT NULL
+);
