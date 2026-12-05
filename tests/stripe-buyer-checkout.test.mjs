@@ -53,3 +53,40 @@ test("test checkout binds server price and exact assent to verified buyer, rejec
  assert.throws(()=>sandboxStripe({STRIPE_TEST_SECRET:"sk_live_fake"}));
  db.close();
 });
+
+test("Premium and Unlimited grant MP3 and valid WAV only to the paid owner, and refund revokes both",async()=>{
+ const db=new DatabaseSync(":memory:");
+ db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));
+ db.exec(readFileSync("workers/brua1-stripe-sandbox/buyer-schema.sql","utf8"));
+ const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}}};
+ const now=1796439000,email="premium@example.invalid",token="a".repeat(64),other="b".repeat(64);
+ for(const [mid,e,t] of [["buyer",email,token],["other","other@example.invalid",other]]){
+ db.prepare("INSERT INTO network_members(id,display_name,status,created_at) VALUES(?,?,'ACTIVE',?)").run(mid,mid,now);
+ db.prepare("INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) VALUES(?,?,?,?,?,?)").run(mid,e,"a".repeat(64),"b".repeat(32),now,now);
+ db.prepare("INSERT INTO customer_account_consents(member_id,terms_version,accepted_at) VALUES(?,?,?)").run(mid,"BRUA1-CUSTOMER-ACCOUNT-V1",now);
+ db.prepare("INSERT INTO network_sessions(token_hash,member_id,expires_at) VALUES(?,?,?)").run(scopedHash(t,"customer"),mid,now+3600);
+ }
+ const env={NETWORK_DB:adapter,ORDERS_DB:adapter,STRIPE_BUYER_TEST_ENABLED:"true",LIVE_CHECKOUT_ENABLED:"false",STRIPE_TEST_OWNER_EMAIL:email};
+ for(const [tier,subtotal,id] of [["premium",5999,"22222222-2222-4222-8222-222222222222"],["unlimited",9999,"33333333-3333-4333-8333-333333333333"]]){
+ let session;
+ const stripe={create:async o=>{assert.equal(o.subtotal,subtotal);return session={id:"cs_test_"+tier,livemode:false,mode:"payment",client_reference_id:o.id,metadata:{environment:"sandbox",test_purpose:"buyer_checkout",order_id:o.id,terms_hash:o.terms_hash},amount_subtotal:subtotal,currency:"usd",url:"https://checkout.stripe.com/c/pay/cs_test_"+tier,customer_details:{email},status:"complete",payment_status:"unpaid",amount_total:subtotal,total_details:{amount_tax:0,amount_discount:0,amount_shipping:0},automatic_tax:{enabled:true,status:"complete"},payment_intent:{id:"pi_"+tier,livemode:false,status:"succeeded",amount_received:subtotal,currency:"usd",latest_charge:{livemode:false,paid:true,captured:true,refunded:false,disputed:false,amount_refunded:0,amount:subtotal,currency:"usd"}},line_items:{has_more:false,data:[{quantity:1,amount_subtotal:subtotal,currency:"usd"}]}}},retrieve:async()=>session};
+ const call=(path,x,t=token)=>buyerTestCheckout(new Request("https://brua1.com/api/stripe-test/"+path,{method:"POST",headers:{Origin:"https://brua1.com","X-BruA1-Request":"1","Content-Type":"application/json",Cookie:"__Host-brua1_customer="+t},body:JSON.stringify(x)}),env,{now,stripe});
+ assert.equal((await call("create",{id,tier,accepted:true,termsHash:testTerms.sha256})).status,200);
+ assert.equal((await call("audio",{id,format:"wav"})).status,409);
+ session.payment_status="paid";
+ const event={id:"evt_"+tier,livemode:false,type:"checkout.session.completed",data:{object:{object:"checkout.session",id:session.id,livemode:false,metadata:session.metadata}}};
+ assert.equal((await buyerVerifiedEvent(event,env,{stripe,now})).status,200);
+ assert.deepEqual((await (await call("reconcile",{id})).json()).formats,["mp3","wav"]);
+ assert.equal((await call("audio",{id,format:"wav"},other)).status,403);
+ assert.equal((await call("audio",{id,format:"flac"})).status,403);
+ const mp3=await call("audio",{id,format:"mp3"});assert.equal(mp3.status,200);assert.equal(mp3.headers.get("content-type"),"audio/mpeg");
+ for(let i=0;i<3;i++){const wav=await call("audio",{id,format:"wav"});assert.equal(wav.status,200);assert.equal(wav.headers.get("content-type"),"audio/wav");const bytes=new Uint8Array(await wav.arrayBuffer());assert.equal(new TextDecoder().decode(bytes.slice(0,4)),"RIFF");assert.equal(new TextDecoder().decode(bytes.slice(8,12)),"WAVE");assert.equal(bytes.length,16044);}
+ assert.equal((await call("audio",{id,format:"wav"})).status,403);
+ session.payment_intent.latest_charge.amount_refunded=1;
+ const refund={id:"evt_refund_"+tier,livemode:false,type:"charge.refunded",data:{object:{livemode:false,payment_intent:session.payment_intent.id}}};
+ assert.equal((await buyerVerifiedEvent(refund,env,{stripe,now})).status,200);
+ assert.equal((await call("audio",{id,format:"mp3"})).status,404);
+ assert.equal((await call("audio",{id,format:"wav"})).status,404);
+ }
+ db.close();
+});
