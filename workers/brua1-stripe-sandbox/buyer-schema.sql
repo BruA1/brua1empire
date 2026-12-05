@@ -6,5 +6,6 @@ CREATE TABLE IF NOT EXISTS stripe_buyer_test_orders(
  terms_text TEXT NOT NULL, terms_hash TEXT NOT NULL CHECK(length(terms_hash)=64), accepted_at INTEGER NOT NULL,
  session_id TEXT UNIQUE CHECK(session_id IS NULL OR session_id LIKE 'cs_test_%'),
  payment_intent TEXT UNIQUE, status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','PAID_TEST','REVOKED')),
- paid_at INTEGER, total INTEGER, tax INTEGER
+ paid_at INTEGER, total INTEGER, tax INTEGER,
+ document_uses INTEGER NOT NULL DEFAULT 0 CHECK(document_uses BETWEEN 0 AND 3)
 );

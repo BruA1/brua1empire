@@ -18,7 +18,7 @@ async function buyer(req,env,now){
 export function sandboxStripe(env,transport=fetch){
  if(typeof env.STRIPE_TEST_SECRET!=="string"||!/^(sk|rk)_test_/.test(env.STRIPE_TEST_SECRET))throw Error("Test Stripe credential required");
  const call=async(path,body,key)=>{
-  const r=await transport("https://api.stripe.com/v1/"+path,{method:body?"POST":"GET",redirect:"error",headers:{Authorization:"Bearer "+env.STRIPE_TEST_SECRET,...(body?{"Content-Type":"application/x-www-form-urlencoded","Idempotency-Key":key}:{})},...(body?{body}:{})});
+  const r=await transport("https://api.stripe.com/v1/"+path,{method:body?"POST":"GET",redirect:"manual",headers:{Authorization:"Bearer "+env.STRIPE_TEST_SECRET,...(body?{"Content-Type":"application/x-www-form-urlencoded","Idempotency-Key":key}:{})},...(body?{body}:{})});
   if(!r.ok)throw Error("Stripe unavailable");const x=await r.json();if(x.livemode!==false)throw Error("Not a test object");return x;
  };
  return {create:(order)=>call("checkout/sessions",new URLSearchParams({mode:"payment",customer_email:order.email,client_reference_id:order.id,"metadata[environment]":"sandbox","metadata[order_id]":order.id,"metadata[terms_hash]":order.terms_hash,"line_items[0][price_data][currency]":"usd","line_items[0][price_data][unit_amount]":String(order.subtotal),"line_items[0][price_data][product_data][name]":"BruA1 synthetic "+order.tier+" license test","line_items[0][quantity]":"1","automatic_tax[enabled]":"true",success_url:ORIGIN+"/customer-account?test_checkout=return",cancel_url:ORIGIN+"/customer-account?test_checkout=cancel"}),"brua1-sandbox-"+order.id),retrieve:id=>call("checkout/sessions/"+encodeURIComponent(id)+"?expand%5B%5D=payment_intent.latest_charge&expand%5B%5D=line_items")};
@@ -36,7 +36,7 @@ export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000)
   // An explicit test-owner allowlist avoids presenting sandbox checkout to real customers.
   if(!env.STRIPE_TEST_OWNER_EMAIL||user.email!==env.STRIPE_TEST_OWNER_EMAIL)return reply(403,{error:"Private test only"});
   if(req.headers.get("Content-Type")?.split(";")[0]!=="application/json")return reply(400,{error:"JSON required"});
-  const raw=await req.text();if(raw.length>2048)return reply(400,{error:"Invalid request"});
+  const reader=req.body?.getReader();if(!reader)return reply(400,{error:"Invalid request"});let length=0;const chunks=[];for(;;){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>2048){await reader.cancel();return reply(413,{error:"Invalid request"});}chunks.push(value);}const bytes=new Uint8Array(length);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}const raw=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   const x=JSON.parse(raw);if(!x||typeof x!=="object"||Array.isArray(x)||!(/^[a-f0-9-]{36}$/).test(x.id||""))return reply(400,{error:"Invalid request"});
   const db=env.ORDERS_DB;
   if(u.pathname==="/api/stripe-test/create"){
@@ -44,15 +44,16 @@ export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000)
    await stmt(db,"INSERT INTO stripe_buyer_test_orders(id,member_id,email,tier,subtotal,terms_text,terms_hash,accepted_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",x.id,user.id,user.email,x.tier,PRICE[x.tier],TERMS,testTerms.sha256,now).run();
    let o=await get(db,"SELECT * FROM stripe_buyer_test_orders WHERE id=? AND member_id=?",x.id,user.id);
    if(!o||o.tier!==x.tier||o.email!==user.email||o.terms_hash!==testTerms.sha256||o.status!=="PENDING")return reply(409,{error:"Order conflict"});
-   if(o.session_id)return reply(200,{orderId:o.id,sessionId:o.session_id,alreadyCreated:true});
-   const s=await (stripe||sandboxStripe(env)).create(o);
-   if(s.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(s.id||"")||s.client_reference_id!==o.id||s.metadata?.order_id!==o.id||s.metadata?.terms_hash!==o.terms_hash||s.amount_subtotal!==o.subtotal||s.currency!=="usd"||typeof s.url!=="string"||new URL(s.url).origin!=="https://checkout.stripe.com")return reply(502,{error:"Invalid test session"});
+   if(now-o.accepted_at>3600)return reply(409,{error:"Test checkout expired; use a new order"});
+   const provider=stripe||sandboxStripe(env);
+   const s=o.session_id?await provider.retrieve(o.session_id):await provider.create(o);
+   if((o.session_id&&s.id!==o.session_id)||s.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(s.id||"")||s.client_reference_id!==o.id||s.metadata?.order_id!==o.id||s.metadata?.terms_hash!==o.terms_hash||s.amount_subtotal!==o.subtotal||s.currency!=="usd"||typeof s.url!=="string"||new URL(s.url).origin!=="https://checkout.stripe.com")return reply(502,{error:"Invalid test session"});
    await stmt(db,"UPDATE stripe_buyer_test_orders SET session_id=? WHERE id=? AND member_id=? AND session_id IS NULL AND status='PENDING'",s.id,o.id,user.id).run();
    o=await get(db,"SELECT session_id FROM stripe_buyer_test_orders WHERE id=? AND member_id=?",o.id,user.id);
    if(o?.session_id!==s.id)return reply(409,{error:"Session conflict"});
    return reply(200,{orderId:x.id,sessionId:s.id,url:s.url,testOnly:true});
   }
-  if(u.pathname!=="/api/stripe-test/reconcile")return reply(404,{error:"Not found"});
+  if(!["/api/stripe-test/reconcile","/api/stripe-test/document"].includes(u.pathname))return reply(404,{error:"Not found"});
   const o=await get(db,"SELECT * FROM stripe_buyer_test_orders WHERE id=? AND member_id=?",x.id,user.id);
   if(!o?.session_id||o.email!==user.email||o.status==="REVOKED")return reply(404,{error:"Order unavailable"});
   const s=await (stripe||sandboxStripe(env)).retrieve(o.session_id);
@@ -63,6 +64,14 @@ export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000)
   await stmt(db,"UPDATE stripe_buyer_test_orders SET status='PAID_TEST',payment_intent=?,paid_at=?,total=?,tax=? WHERE id=? AND member_id=? AND session_id=? AND status='PENDING'",s.payment_intent.id,now,s.amount_total,s.total_details.amount_tax,o.id,user.id,o.session_id).run();
   const paid=await get(db,"SELECT status,payment_intent,total FROM stripe_buyer_test_orders WHERE id=? AND member_id=?",o.id,user.id);
   if(paid?.status!=="PAID_TEST"||paid.payment_intent!==s.payment_intent.id||paid.total!==s.amount_total)return reply(409,{error:"Ledger conflict"});
+  if(u.pathname==="/api/stripe-test/document"){
+   // Only the authenticated buyer can claim the synthetic document, after fresh provider verification.
+   if(hash(o.terms_text)!==o.terms_hash)return reply(409,{error:"Agreement mismatch"});
+   const claim=await stmt(db,"UPDATE stripe_buyer_test_orders SET document_uses=document_uses+1 WHERE id=? AND member_id=? AND status='PAID_TEST' AND document_uses<3 AND paid_at>? RETURNING document_uses",o.id,user.id,now-86400).first();
+   if(!claim)return reply(403,{error:"Test document unavailable"});
+   const text=["BRUA1 LLC — TEST ONLY / NO RIGHTS GRANTED","Order: "+o.id,"Tier: "+o.tier,"Verified test payment: "+(s.amount_total/100).toFixed(2)+" USD","Agreement hash: "+o.terms_hash,"Accepted UTC: "+new Date(o.accepted_at*1000).toISOString(),o.terms_text].join("\n");
+   return new Response(text,{headers:{"Cache-Control":"no-store","Content-Type":"text/plain; charset=utf-8","Content-Disposition":"attachment; filename=BRUA1-SYNTHETIC-TEST-LICENSE.txt","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+  }
   return reply(200,{orderId:o.id,status:"PAID_TEST",testOnly:true,fulfillment:false});
  }catch{return reply(503,{error:"Test checkout unavailable"});}
 }

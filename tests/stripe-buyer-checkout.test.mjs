@@ -26,14 +26,17 @@ test("test checkout binds server price and exact assent to verified buyer, rejec
  assert.equal((await call("create",data,other)).status,403);
  assert.equal((await call("create",{...data,termsHash:"bad"})).status,400);
  assert.equal((await call("create",data)).status,200);
- assert.equal((await call("create",data)).status,200);assert.equal(creates,1);
+ assert.equal((await call("create",data)).status,200);assert.equal(creates,1);assert.equal(retrieves,1);
  assert.equal((await call("create",{...data,tier:"premium"})).status,409);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM stripe_buyer_test_orders").get().n,1);
- assert.equal((await call("reconcile",{id},other)).status,403);assert.equal(retrieves,0);
+ assert.equal((await call("reconcile",{id},other)).status,403);assert.equal(retrieves,1);
  session.payment_status="unpaid";assert.equal((await call("reconcile",{id})).status,409);session.payment_status="paid";
  session.amount_total=1;assert.equal((await call("reconcile",{id})).status,409);session.amount_total=3299;
  assert.equal((await call("reconcile",{id})).status,200);assert.equal((await call("reconcile",{id})).status,200);
  assert.equal(db.prepare("SELECT status FROM stripe_buyer_test_orders").get().status,"PAID_TEST");
+ assert.equal((await call("document",{id},other)).status,403);
+ for(let n=0;n<3;n++){const r=await call("document",{id});assert.equal(r.status,200);assert.match(await r.text(),/TEST ONLY \/ NO RIGHTS GRANTED/);}
+ assert.equal((await call("document",{id})).status,403);
  session.payment_intent.latest_charge.refunded=true;assert.equal((await call("reconcile",{id})).status,409);
  assert.equal(db.prepare("SELECT status FROM stripe_buyer_test_orders").get().status,"REVOKED");
  assert.throws(()=>sandboxStripe({STRIPE_TEST_SECRET:"sk_live_fake"}));
