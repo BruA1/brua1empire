@@ -8,7 +8,7 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const hex=/^[a-f0-9]{64}$/;
 const get=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 const write=(db,sql,...args)=>db.prepare(sql).bind(...args).run();
-async function buyer(req,env,now){
+export async function buyer(req,env,now){
  if(new URL(req.url).origin!=="https://brua1.com"||req.method!=="POST"||req.headers.get("Origin")!=="https://brua1.com"||req.headers.get("X-BruA1-Request")!=="1"||req.headers.get("Sec-Fetch-Site")==="cross-site"||req.headers.has("Authorization"))throw Error("Invalid request origin");
  const token=sessionFrom(req);if(!token||!env.NETWORK_DB)throw Error("Sign in required");
  const b=await get(env.NETWORK_DB,"SELECT m.id,a.email FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id JOIN customer_account_consents c ON c.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at IS NOT NULL",scopedHash(token,"customer"),now);
