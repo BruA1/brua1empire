@@ -28,3 +28,11 @@ BEGIN SELECT RAISE(ABORT,'Stripe payment evidence immutable'); END;
 CREATE TRIGGER IF NOT EXISTS stripe_product_order_revocation_terminal
 BEFORE UPDATE OF status ON stripe_product_orders WHEN OLD.status='REVOKED' AND NEW.status!='REVOKED'
 BEGIN SELECT RAISE(ABORT,'Revoked Stripe order cannot be reactivated'); END;
+
+CREATE TABLE IF NOT EXISTS stripe_product_licenses(
+ order_id TEXT PRIMARY KEY REFERENCES stripe_product_orders(id), product_id TEXT NOT NULL, member_id TEXT NOT NULL, tier TEXT NOT NULL, offer_hash TEXT NOT NULL,
+ document_text TEXT NOT NULL, document_hash TEXT NOT NULL CHECK(length(document_hash)=64), status TEXT NOT NULL CHECK(status IN ('ISSUED','REVOKED'))
+);
+CREATE TRIGGER IF NOT EXISTS stripe_product_license_immutable BEFORE UPDATE OF order_id,product_id,member_id,tier,offer_hash,document_text,document_hash ON stripe_product_licenses BEGIN SELECT RAISE(ABORT,'License immutable'); END;
+CREATE TRIGGER IF NOT EXISTS stripe_product_license_revocation_terminal BEFORE UPDATE OF status ON stripe_product_licenses WHEN OLD.status='REVOKED' AND NEW.status!='REVOKED' BEGIN SELECT RAISE(ABORT,'License revoked'); END;
+CREATE TABLE IF NOT EXISTS stripe_product_downloads(order_id TEXT NOT NULL REFERENCES stripe_product_orders(id),format TEXT NOT NULL CHECK(format IN ('mp3','wav')),uses INTEGER NOT NULL CHECK(uses BETWEEN 1 AND 3),PRIMARY KEY(order_id,format));
