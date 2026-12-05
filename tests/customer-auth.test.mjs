@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {customerRoute,sessionFrom,breached} from "../workers/brua1-music-network/customer-route.mjs";
+import {emailChallenge,passwordRegister,passwordLogin,scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
+import {login as legacyLogin} from "../workers/brua1-music-network/auth.mjs";
+test("customer registration and secure cookie lifecycle without community enrollment",async()=>{
+ const db=new DatabaseSync(":memory:");db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));
+ const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}},batch:async xs=>{db.exec("BEGIN");try{const out=[];for(const s of xs)out.push(await s.run());db.exec("COMMIT");return out}catch(e){db.exec("ROLLBACK");throw e}}};
+ const sent=[],env={CUSTOMER_AUTH_ENABLED:"true",CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED:"true",NETWORK_DB:adapter,CUSTOMER_TURNSTILE_SITE_KEY:"fixture-site",CUSTOMER_TURNSTILE_SECRET:"fixture-secret",CUSTOMER_AUTH_EMAIL:{send:async m=>{sent.push(m);return {messageId:"fixture"}}}};
+ const email="customer@example.invalid",password="A long test-only password 134",data={email,password,displayName:"Test Customer",acceptedTerms:true,termsVersion:"BRUA1-CUSTOMER-ACCOUNT-V1",challengeToken:"human"};
+ const opts={verifyHuman:async(e,t)=>t==="human",screen:async()=>false,now:1796429000};
+ const call=(path,body,cookie="",extra={},override={},optOverride={})=>customerRoute(new Request("https://brua1.com/api/customer/"+path,{method:body===undefined?"GET":"POST",headers:{Origin:"https://brua1.com","X-BruA1-Request":"1","Content-Type":"application/json","CF-Connecting-IP":"192.0.2.1",...(cookie?{Cookie:cookie}:{}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})}),{...env,...override},{...opts,...optOverride});
+ assert.equal((await call("config",undefined,"",{}, {CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED:"false"})).status,503);
+ assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"},"",{Origin:"https://evil.invalid"})).status,403);
+ assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"bot"})).status,403);
+ assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"})).status,200);
+ assert.equal(sent[0].from,"accounts@notify.brua1.com");const emailCode=sent[0].text.match(/[a-f0-9]{64}/)[0];
+ // Two independently issued codes for the same normalized email must not create two identities.
+ assert.equal((await call("email-code",{email:"  CUSTOMER@EXAMPLE.INVALID  ",purpose:"signup",challengeToken:"human"})).status,200);
+ const duplicateCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ assert.notEqual(duplicateCode,emailCode);
+ const communityProof=await passwordRegister(adapter,{...data,emailCode,termsVersion:"BRUA1-FOUNDING-BETA-V2",adultConfirmed:true},opts.now);assert.equal(communityProof.status,400);
+ // Provider outages must never bypass password screening or consume verification proof.
+ const unavailable=await call("register",{...data,emailCode},"",{},{},{screen:async()=>{throw Error("fixture provider failure")}});
+ assert.equal(unavailable.status,503);assert.equal((await unavailable.json()).reference,"AUTH-SCREEN");
+ assert.equal(db.prepare("SELECT count(*) n FROM network_members").get().n,0);
+ assert.equal(db.prepare("SELECT count(*) n FROM network_email_challenges WHERE used_at IS NOT NULL").get().n,0);
+ const failedDB={...adapter,batch:async()=>{throw Error("fixture DB failure")}};
+ const failed=await call("register",{...data,emailCode},"",{},{NETWORK_DB:failedDB});assert.equal(failed.status,503);assert.equal((await failed.json()).reference,"AUTH-BACKEND");
+ const res=await call("register",{...data,emailCode});assert.equal(res.status,201);const body=await res.json();assert.equal(body.sessionToken,undefined);
+ const raw=res.headers.get("set-cookie");assert.match(raw,/__Host-brua1_customer=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict/);const c=raw.split(";")[0];
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_memberships").get().n,0);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM customer_account_consents").get().n,1);
+ assert.equal((await call("register",{...data,emailCode})).status,400);
+ const duplicate=await call("register",{...data,email:"  CUSTOMER@EXAMPLE.INVALID  ",emailCode:duplicateCode});
+ assert.equal(duplicate.status,409);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_members").get().n,1);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_password_accounts").get().n,1);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM customer_account_consents").get().n,1);
+ assert.equal(db.prepare("SELECT email FROM network_password_accounts").get().email,email);
+ db.prepare("INSERT INTO network_members(id,display_name,status,created_at) VALUES('duplicate-fixture','Duplicate fixture','ACTIVE',?)").run(opts.now);
+ const insert=db.prepare("INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) VALUES('duplicate-fixture',?,?,?,?,?)");
+ for(const variant of ["CUSTOMER@EXAMPLE.INVALID"," customer@example.invalid ","customer@example.invalid"])assert.throws(()=>insert.run(variant,"a".repeat(64),"b".repeat(32),opts.now,opts.now),/constraint/i);
+ db.prepare("DELETE FROM network_members WHERE id='duplicate-fixture'").run();
+
+ assert.equal((await call("me")).status,401);assert.equal((await call("me",undefined,c)).status,200);
+ assert.equal((await call("me",undefined,c,{Authorization:"Bearer fixture"})).status,403);
+ assert.equal((await call("logout",{},c,{"X-BruA1-Request":"0"})).status,403);
+ assert.equal((await call("login",{...data,password:"wrong but long enough"})).status,401);
+ const login=await call("login",data,c);assert.equal(login.status,200);const next=login.headers.get("set-cookie").split(";")[0];assert.notEqual(next,c);assert.equal((await call("me",undefined,c)).status,401);
+ const rawNext=next.split("=")[1];assert.equal(db.prepare("SELECT count(*) n FROM network_sessions WHERE token_hash=?").get(createHash("sha256").update(rawNext).digest("hex")).n,0);
+ const legacy=await passwordLogin(adapter,{email,password},opts.now,"192.0.2.2");assert.equal(legacy.status,200);
+ assert.equal((await call("me",undefined,"__Host-brua1_customer="+legacy.data.sessionToken)).status,401);
+ assert.equal((await call("email-code",{email,purpose:"reset",challengeToken:"human"})).status,200);
+ const resetCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0],newPassword="A different long test password 235";
+ const reset=await call("reset",{...data,emailCode:resetCode,password:newPassword});assert.equal(reset.status,200);const resetCookie=reset.headers.get("set-cookie").split(";")[0];
+ assert.equal((await call("me",undefined,next)).status,401);
+ assert.equal(db.prepare("SELECT revoked_at FROM network_sessions WHERE token_hash=?").get(scopedHash(legacy.data.sessionToken)).revoked_at,opts.now);
+ assert.equal((await call("reset",{...data,emailCode:resetCode,password:newPassword})).status,400);
+ assert.equal((await call("login",{...data,password})).status,401);
+ assert.equal((await call("me",undefined,resetCookie)).status,200);
+ assert.equal((await call("logout",{},resetCookie)).status,200);assert.equal((await call("me",undefined,resetCookie)).status,401);
+ // Existing membership linking requires proof of the exact legacy key and email.
+ const legacyId="existing-member",legacyKey="a".repeat(64),otherId="other-member",otherKey="b".repeat(64),legacyEmail="legacy@example.invalid";
+ for(const [id,key] of [[legacyId,legacyKey],[otherId,otherKey]]){
+  db.prepare("INSERT INTO network_members(id,display_name,status,created_at) VALUES(?,?,'ACTIVE',?)").run(id,"Existing member",opts.now);
+  db.prepare("INSERT INTO network_memberships(member_id,status,access_until,updated_at) VALUES(?,'TRIAL',?,?)").run(id,opts.now+86400,opts.now);
+  db.prepare("INSERT INTO network_login_keys(key_hash,member_id,created_at) VALUES(?,?,?)").run(createHash("sha256").update(key).digest("hex"),id,opts.now);
+ }
+ const linkData={...data,email:legacyEmail,accessKey:legacyKey};
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"upgrade",accessKey:"c".repeat(64),challengeToken:"human"})).status,401);
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"upgrade",accessKey:legacyKey,challengeToken:"human"})).status,200);
+ const linkCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"upgrade",accessKey:otherKey,challengeToken:"human"})).status,200);
+ const otherCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ assert.equal((await call("link",{...linkData,accessKey:otherKey,emailCode:linkCode})).status,400);
+ assert.equal((await call("register",{...linkData,emailCode:linkCode})).status,400);
+ const linked=await call("link",{...linkData,emailCode:linkCode});assert.equal(linked.status,200);
+ assert.equal(db.prepare("SELECT member_id FROM network_password_accounts WHERE email=?").get(legacyEmail).member_id,legacyId);
+ assert.equal((await call("link",{...linkData,accessKey:otherKey,emailCode:otherCode})).status,409);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_members").get().n,3);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_memberships").get().n,2);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_password_accounts").get().n,2);
+ assert.ok(await legacyLogin(adapter,legacyKey,opts.now));
+ assert.ok(await legacyLogin(adapter,otherKey,opts.now));
+ assert.equal((await call("link",{...linkData,emailCode:linkCode})).status,400);
+ assert.equal((await call("email-code",{email:legacyEmail,purpose:"reset",challengeToken:"human"})).status,200);
+ const linkedReset=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ const linkedChange=await call("reset",{...linkData,emailCode:linkedReset,password:newPassword});assert.equal(linkedChange.status,200);
+ assert.ok(await legacyLogin(adapter,legacyKey,opts.now));
+ // Count failed and successful email attempts together; reserve capacity for other account email.
+ const n=db.prepare("SELECT COUNT(*) n FROM network_email_challenges").get().n;
+ for(let i=n;i<50;i++)db.prepare("INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) VALUES(?,?, 'signup',NULL,?,?,?,?)").run("quota-"+i,"quota"+i+"@example.invalid",createHash("sha256").update("quota-"+i).digest("hex"),"f".repeat(64),opts.now,opts.now+900);
+ const sentBefore=sent.length;
+ assert.equal((await call("email-code",{email:"new@example.invalid",purpose:"signup",challengeToken:"human"})).status,429);
+ assert.equal(sent.length,sentBefore);
+ db.close();
+});
+test("password screening uses only a padded hash prefix and rejects breaches",async()=>{const p="known long fixture password",h=createHash("sha1").update(p).digest("hex").toUpperCase();assert.equal(await breached(p,async(url,o)=>{assert.equal(url,"https://api.pwnedpasswords.com/range/"+h.slice(0,5));assert.equal(o.headers["Add-Padding"],"true");assert.equal(o.redirect,"manual");return new Response(h.slice(5)+":2")}),true);assert.equal(await breached(p,async()=>new Response(h.slice(5)+":0")),false);await assert.rejects(()=>breached(p,async()=>new Response("",{status:503})));});
+
+test("screening rejects redirects and malformed or unavailable responses",async()=>{const p="disposable fixture password 123";for(const r of [new Response(null,{status:302,headers:{Location:"https://example.invalid/"}}),new Response("bad data"),new Response("",{status:503})])await assert.rejects(()=>breached(p,async()=>r));});
