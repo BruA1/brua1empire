@@ -24,7 +24,7 @@ async function read(req){
 export async function breached(password,transport=fetch){
  if(typeof password!=="string"||password.length<15||password.length>128||new TextEncoder().encode(password).length>512)return true;
  const digest=createHash("sha1").update(password).digest("hex").toUpperCase();
- const r=await transport("https://api.pwnedpasswords.com/range/"+digest.slice(0,5),{headers:{"Add-Padding":"true","User-Agent":"BruA1-Account-Security"},redirect:"error"});
+ const r=await transport("https://api.pwnedpasswords.com/range/"+digest.slice(0,5),{headers:{"Add-Padding":"true","User-Agent":"BruA1-Account-Security"},redirect:"manual"});
  if(!r.ok)throw Error("Password screening unavailable");
  const body=await r.text();if(body.length>100000||!body.trim())throw Error("Invalid screening response");
  const rows=body.trim().split(/\r?\n/);if(rows.some(x=>!/^[A-F0-9]{35}:\d+$/i.test(x)))throw Error("Invalid screening response");
