@@ -1,0 +1,18 @@
+# Staging template only. No deployment until dedicated identities and approval are configured.
+name = "brua1-os-agent-gateway"
+main = "agent-gateway.mjs"
+compatibility_date = "2026-11-29"
+workers_dev = false
+preview_urls = false
+
+[vars]
+OS_AGENTS_ENABLED = "false"
+# AGENT_GATEWAY_ORIGIN must be the exact approved HTTPS origin.
+# AGENT_BOSS_SHA256 and AGENT_ADMIN_SHA256 must be distinct SHA-256 digests
+# of independently provisioned 256-bit random bearer credentials.
+# Never commit raw tokens, expose them in Sheets, or share agent credentials.
+
+[[d1_databases]]
+binding = "COMMAND_DB"
+database_name = "brua1-os-commands"
+database_id = "321e8504-d46b-4f63-b657-67dc49de0683"

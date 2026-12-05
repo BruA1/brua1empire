@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {Script} from "node:vm";
-test("public preview is linked, honest, and contains no checkout or collection form",()=>{const html=fs.readFileSync("music-network.html","utf8"),home=fs.readFileSync("index.html","utf8"),allow=fs.readFileSync(".assetsignore","utf8");assert(home.includes('href="music-network.html"'));assert(html.includes("Development preview"));assert(html.includes("fictional examples"));assert(!/<form\b/i.test(html));assert.match(html,/<div id="password-login-panel" hidden>/);assert.match(html,/<div id="signup-password-fields" hidden>/);assert.match(html,/<section id="upgrade-password-panel"[^>]* hidden>/);assert(!/paypal\.com\//i.test(html.replaceAll("https://www.paypal.com/myaccount/autopay/","")));assert.match(html,/<button id="subscribe-monthly"[^>]*disabled/);assert.match(html,/<button id="subscribe-annual"[^>]*disabled/);assert(html.includes("Memberships coming soon"));for(const f of ["music-network.html","music-network.css","music-network.js"])assert(allow.includes("!"+f));assert(!allow.includes("!workers/"));new Script(fs.readFileSync("music-network.js","utf8"));});
+test("public preview is linked, honest, and contains no checkout or collection form",()=>{const html=fs.readFileSync("music-network.html","utf8"),home=fs.readFileSync("index.html","utf8"),allow=fs.readFileSync(".assetsignore","utf8");assert(home.includes('href="music-network.html"'));assert(html.includes("Development preview"));assert(html.includes("fictional examples"));assert(!/<form\b|type="password"|type="email"/i.test(html));assert(!/paypal\.com\//i.test(html.replaceAll("https://www.paypal.com/myaccount/autopay/","")));assert.match(html,/<button id="subscribe-monthly"[^>]*disabled/);assert.match(html,/<button id="subscribe-annual"[^>]*disabled/);assert(html.includes("Memberships coming soon"));for(const f of ["music-network.html","music-network.css","music-network.js"])assert(allow.includes("!"+f));assert(!allow.includes("!workers/"));new Script(fs.readFileSync("music-network.js","utf8"));});
 test("isolated community schema supports multiple roles and entitlement records",()=>{const db=new DatabaseSync(":memory:");db.exec(fs.readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec("INSERT INTO network_members VALUES ('m1','Example','ACTIVE',1); INSERT INTO network_memberships VALUES ('m1',NULL,'TRIAL',100,1); INSERT INTO network_profiles(member_id,display_name) VALUES('m1','Example'); INSERT INTO network_roles VALUES('m1','producer'),('m1','musician');");assert.equal(db.prepare("SELECT count(*) AS n FROM network_roles").get().n,2);assert.equal(db.prepare("SELECT directory_visible FROM network_profiles").get().directory_visible,0);assert.equal(db.prepare("SELECT count(*) AS n FROM network_channels").get().n,10);assert.throws(()=>db.exec("INSERT INTO network_roles VALUES('m1','invalid')"));assert.throws(()=>db.exec("INSERT INTO network_blocks VALUES('m1','m1')"));db.close();});
 
 test("member API rejects visitors and expired members, persists private chat and forum, respects blocks",async()=>{
@@ -158,54 +158,6 @@ test("homepage hub connects to existing protected member channels and published 
 
 test("owner-approved artwork backgrounds cover every public page without overriding original homepage placements",()=>{const art=fs.readFileSync("brua1-artwork.css","utf8"),home=fs.readFileSync("index.html","utf8"),allow=fs.readFileSync(".assetsignore","utf8");for(const p of ["index.html","instrumentals.html","music-network.html","learning-center.html","membership-terms.html"])assert(fs.readFileSync(p,"utf8").includes('href="brua1-artwork.css?v=1"'));for(const sel of [".home-art #community-hub",".home-art #learning-preview",".store-art .storehead",".network-art .network-hero",".learning-art .hub-learning-hero",".terms-art main.section"])assert(art.includes(sel));assert(!/\.home-art\s+(?:\.hero|#brands|#books|#services|#contact|\.feature|\.newsletter|footer)\b/.test(art));for(const id of ["1ZFJ-OcfH7yw_vTvfxqbPLuvHCr6O76uW","158-qbAoC4t4guXADyo5e7aFtfKqsZRUi","1X9IC-NlMxR5A52POJAoY8mp-09tHbzjU","1kLfrPqcRElBct7GginXg_Ut4H7CkdxbM","1SHuO4qkh3ZiP8Zo2W-CHaWICS7x8gcRT","1Wd4yxA9N7ARY3odLL-9rVFcwWG7oGic0","1MNKS30AiHDdm2qVPyQqoR-fblHQTPZHV","1BiIiQZAmxgf-2HbZblgDe5FXZoB2D9wC"])assert(home.includes(id));assert(allow.includes("!brua1-artwork.css"));});
 
-test("founding signup gives clear browser guidance and prevents double submission without relaxing human verification",()=>{const h=fs.readFileSync("music-network.html","utf8"),js=fs.readFileSync("music-network.js","utf8");assert(h.includes("music-network.js?v=password-auth-1"));assert(js.includes("if(busy||created)return"));assert(js.includes("action:\"founding_signup\""));assert(js.includes("e.status===403"));assert(js.includes("Security verification was not accepted by the server"));assert(js.includes("window.turnstile.reset(widget)"));assert(js.includes("created=true;challengeToken=\"\""));});
+test("founding signup gives clear browser guidance and prevents double submission without relaxing human verification",()=>{const h=fs.readFileSync("music-network.html","utf8"),js=fs.readFileSync("music-network.js","utf8");assert(h.includes("signup-retry-2"));assert(js.includes("if(busy||created)return"));assert(js.includes("action:\"founding_signup\""));assert(js.includes("e.status===403"));assert(js.includes("Security verification was not accepted by the server"));assert(js.includes("window.turnstile.reset(widget)"));assert(js.includes("created=true;challengeToken=\"\""));});
 
 test("profile composer offers community choice, text entry, publishing and recent activity",()=>{const html=fs.readFileSync("music-network.html","utf8"),js=fs.readFileSync("music-network.js","utf8");for(const id of ["profile-post-panel","profile-post-community","profile-post-title","profile-post-body","profile-post-publish","profile-own-activity"])assert.ok(html.includes('id="'+id+'"'));assert.match(html,/<select id="profile-post-community" disabled/);assert.match(html,/<button id="profile-post-publish"[^>]*disabled/);assert.match(js,/channels\.filter\(c=>c\.kind==="forum"\)/);assert.match(js,/await api\("threads",\{channel:channel\.id,title,body\}\)/);assert.match(js,/by\("profile-post-panel"\)\.hidden=!communityJoined/);new Script(js);});
-
-test("verified password accounts reject duplicate emails and keep old members intact during upgrade",async()=>{
- const db=new DatabaseSync(":memory:");db.exec(fs.readFileSync("workers/brua1-music-network/schema.sql","utf8"));
- const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,all:async()=>({results:s.all(...args)}),run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}},batch:async statements=>{db.exec("BEGIN");try{const out=[];for(const s of statements)out.push(await s.run());db.exec("COMMIT");return out;}catch(e){db.exec("ROLLBACK");throw e;}}};
- const sent=[];
- const env={NETWORK_DB:adapter,NETWORK_MEMBER_API_ENABLED:"true",NETWORK_PUBLIC_BETA_ENABLED:"true",NETWORK_BILLING_ENABLED:"false",NETWORK_BETA_MODERATION_READY:"true",TURNSTILE_SITE_KEY:"fixture-site-key",TURNSTILE_SECRET_KEY:"fixture-secret",NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:{send:async m=>sent.push(m)}};
- const call=(p,body,token,override={})=>networkRoute(new Request("https://network.example/api/network/"+p,{method:body===undefined?"GET":"POST",headers:{Origin:"https://brua1.com","CF-Connecting-IP":"192.0.2.10",...(token?{Authorization:"Bearer "+token}:{}),...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})}),{...env,...override},{verifyChallenge:async(e,t)=>t==="human"});
- const pass="A long fixture password 123",email="member@example.invalid",input={displayName:"Same Display Name",email,password:pass,adultConfirmed:true,acceptedTerms:true,termsVersion:"BRUA1-FOUNDING-BETA-V2"};
- const count=()=>db.prepare("SELECT count(*) AS n FROM network_members").get().n;
- const code=()=>sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
- assert.equal((await call("auth/register",{...input,challengeToken:"human"})).status,400);
- assert.equal((await call("auth/register",input,null,{NETWORK_AUTH_EMAIL:undefined})).status,503);
- assert.equal((await call("auth/email-code",{email,purpose:"signup",challengeToken:"bot"})).status,403);
- assert.equal((await call("auth/email-code",{email,purpose:"signup",challengeToken:"human"})).status,200);
- const signupCode=code();
- assert.equal((await call("auth/register",{...input,emailCode:"0".repeat(64)})).status,400);
- assert.equal(count(),0);
- const created=await call("auth/register",{...input,emailCode:signupCode});assert.equal(created.status,201);
- const auth=await created.json();assert.equal(auth.accessKey,undefined);assert.equal(count(),1);
- assert.equal((await call("auth/register",{...input,emailCode:signupCode})).status,400);
- assert.equal((await call("auth/email-code",{email:email.toUpperCase(),purpose:"signup",challengeToken:"human"})).status,200);
- assert.equal(sent.length,1);
- const stored=db.prepare("SELECT email,password_hash,salt FROM network_password_accounts").get();assert.equal(stored.email,email);assert.notEqual(stored.password_hash,pass);assert.equal(stored.password_hash.length,64);assert.equal(stored.salt.length,32);
- assert.equal((await call("auth/password-login",{email,password:"Wrong long password"})).status,401);
- const login=await call("auth/password-login",{email:email.toUpperCase(),password:pass});assert.equal(login.status,200);
- const me=await (await call("me",undefined,(await login.json()).sessionToken)).json();assert.equal(me.passwordConfigured,true);assert.equal(me.member.email,undefined);
- assert.equal((await call("auth/email-code",{email,purpose:"reset",challengeToken:"human"})).status,200);
- const resetCode=code(),newPass="New long fixture password";
- const reset=await call("auth/reset-password",{email,emailCode:resetCode,password:newPass});assert.equal(reset.status,200);assert.equal((await call("me",undefined,auth.sessionToken)).status,401);
- assert.equal((await call("auth/password-login",{email,password:pass})).status,401);
- assert.equal((await call("auth/password-login",{email,password:newPass})).status,200);
- assert.equal((await call("auth/reset-password",{email,emailCode:resetCode,password:pass})).status,400);
- // Original access-key account fixture created before the new feature was enabled.
- const old=await (await call("auth/register",{displayName:"Existing founder",adultConfirmed:true,acceptedTerms:true,termsVersion:"BRUA1-FOUNDING-BETA-V1",challengeToken:"human"},null,{NETWORK_PASSWORD_AUTH_ENABLED:"false"})).json();
- assert.match(old.accessKey,/^[a-f0-9]{64}$/);
- const oldMe=await (await call("me",undefined,old.sessionToken)).json(),oldId=oldMe.member.id;
- assert.equal((await call("profile",{displayName:"Existing founder",roles:["artist"],available:true,directoryVisible:true},old.sessionToken)).status,200);
- assert.equal((await call("auth/email-code",{email:"legacy@example.invalid",purpose:"upgrade",challengeToken:"human"})).status,401);
- assert.equal((await call("auth/email-code",{email:"legacy@example.invalid",purpose:"upgrade",challengeToken:"human"},old.sessionToken)).status,200);
- const upgrade=await call("auth/upgrade-password",{email:"legacy@example.invalid",emailCode:code(),password:pass},old.sessionToken);assert.equal(upgrade.status,200);
- const newAuth=await upgrade.json(),newMe=await (await call("me",undefined,newAuth.sessionToken)).json();
- assert.equal(newMe.member.id,oldId);assert.equal(newMe.passwordConfigured,true);assert.equal(count(),2);
- assert.equal((await call("auth/login",{accessKey:old.accessKey})).status,401);
- assert.equal((await call("me",undefined,old.sessionToken)).status,401);
- assert.equal((await (await call("profile",undefined,newAuth.sessionToken)).json()).profile.directory_visible,1);
- assert.equal(db.prepare("SELECT count(*) AS n FROM network_founding_members").get().n,2);
- db.close();
-});

@@ -1,0 +1,21 @@
+# TEMPLATE ONLY. Never deploy this file directly to production.
+# Instantiate through a reviewed protected release after model/budget approval.
+name = "brua1-os-agent-runner"
+main = "agent-runner.mjs"
+compatibility_date = "2026-11-29"
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = []
+
+[vars]
+OS_RUNNER_ENABLED = "false"
+OS_AGENTS_ENABLED = "false"
+AGENT_GATEWAY_ORIGIN = "https://brua1-os-agent-runner.example.invalid"
+OS_AI_DAILY_CALLS = "0"
+
+# Deliberately no AI binding, real model, database ID, secrets or active cron.
+# A reviewed QA deployment must use the isolated runtime QA database.
+# A separately reviewed production deployment may bind COMMAND_DB only,
+# after verifying its exact identity; never bind NETWORK_DB.

@@ -40,8 +40,16 @@ command_id="321e8504-d46b-4f63-b657-67dc49de0683"
 require(command_id!=d1(ob[0]),"Command database must be isolated")
 existing_commands=[b for b in settings["bindings"] if b.get("name")=="COMMAND_DB"]
 require(not existing_commands or (len(existing_commands)==1 and existing_commands[0].get("type")=="d1" and d1(existing_commands[0])==command_id),"Existing command binding mismatch")
-require(all(b.get("name") in {"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256"} for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
-require(all(b.get("type")!="secret_text" for b in settings["bindings"]),"Existing secret configuration requires manual preservation")
+# Preserve only explicitly supported read-only integration configuration.
+allowed={"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256","OS_BRAIN_ENABLED","OS_BRAIN_SHEET_ID","OS_BRAIN_SERVICE_ACCOUNT"}
+require(all(b.get("name") in allowed for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
+brain={b["name"]:b for b in settings["bindings"] if b["name"].startswith("OS_BRAIN_")}
+require(all(b["type"]=="secret_text" if name=="OS_BRAIN_SERVICE_ACCOUNT" else b["type"]=="plain_text" for name,b in brain.items()),"Invalid Central Brain binding type")
+require(not any(b.get("type")=="secret_text" and b.get("name")!="OS_BRAIN_SERVICE_ACCOUNT" for b in settings["bindings"]),"Unexpected secret configuration")
+brain_vars={name:b.get("text") for name,b in brain.items() if b["type"]=="plain_text"}
+require(brain_vars.get("OS_BRAIN_ENABLED","false") in ("true","false"),"Invalid Central Brain flag")
+require("OS_BRAIN_SHEET_ID" not in brain_vars or brain_vars["OS_BRAIN_SHEET_ID"]=="1hLS13exJiuJvsa0PRcGK85OoAFlmrHKQbiVTfjwZyt0","Central Brain sheet mismatch")
+require(brain_vars.get("OS_BRAIN_ENABLED")!="true" or ("OS_BRAIN_SERVICE_ACCOUNT" in brain and "OS_BRAIN_SHEET_ID" in brain_vars),"Enabled Central Brain missing configuration")
 sub=get("/workers/subdomain")["subdomain"]
 require(re.fullmatch(r"[a-z0-9-]+",sub),"Invalid account subdomain")
 origin="https://"+worker+"."+sub+".workers.dev"
@@ -79,14 +87,14 @@ require(template.count("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID")==1 
 conf=template.replace("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID",d1(ob[0])).replace("workers_dev = false","workers_dev = true")
 conf+='\n[[d1_databases]]\nbinding = "COMMAND_DB"\ndatabase_name = "brua1-os-commands"\ndatabase_id = "'+command_id+'"\n'
 conf+="\n[vars]\n"
-for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true"}.items():
+for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true",**brain_vars}.items():
     conf+=k+" = "+json.dumps(v)+"\n"
 # Wrangler prints variable values; keep its output out of public CI logs.
 p=root/"wrangler.activate.toml"
 try:
     p.write_text(conf)
     with tempfile.TemporaryFile() as output:
-        result=subprocess.run(["npx","--yes","wrangler@4","deploy","--config",str(p)],stdout=output,stderr=output,timeout=300)
+        result=subprocess.run(["npx","--yes","wrangler@4","deploy","--keep-vars","--config",str(p)],stdout=output,stderr=output,timeout=300)
     require(result.returncode==0,"Owner Worker deployment failed; private configuration omitted from logs")
 finally:
     p.unlink(missing_ok=True)
@@ -97,6 +105,9 @@ require(all(stored.get(k)==v for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_
 for name,expected in (("NETWORK_DB",d1(ob[0])),("COMMAND_DB",command_id)):
     found=[b for b in new["bindings"] if b.get("name")==name and b.get("type")=="d1"]
     require(len(found)==1 and d1(found[0])==expected,"Database binding readback mismatch: "+name)
+require(all(stored.get(k)==v for k,v in brain_vars.items()),"Central Brain configuration readback mismatch")
+if "OS_BRAIN_SERVICE_ACCOUNT" in brain:
+    require(any(b.get("name")=="OS_BRAIN_SERVICE_ACCOUNT" and b.get("type")=="secret_text" for b in new["bindings"]),"Central Brain secret not preserved")
 print("Verified isolated COMMAND_DB binding and enabled owner-only command API.")
 print("Owner Worker deployed with exact identity pins and existing database binding.")
 for suffix in ("/","/api/members","/api/commands"):

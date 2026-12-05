@@ -69,8 +69,10 @@ test('executive hub preserves live membership and labels external feeds accurate
 
 
 const commandSchema=await readFile(new URL('../workers/brua1-owner-admin/commands-schema.sql',import.meta.url),'utf8');
+const agentSchema=await readFile(new URL('../workers/brua1-owner-admin/agent-runtime-schema.sql',import.meta.url),'utf8');
+const {agentRoute}=await import('../workers/brua1-owner-admin/agent-gateway.mjs');
 function commandFixture(t){
- const db=fixture(t);db.exec(commandSchema);
+ const db=fixture(t);db.exec(commandSchema);db.exec(agentSchema);db.exec(agentSchema);
  const binding={prepare(sql){const stmt=db.prepare(sql);return {bind(...args){return {first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}}}}};
  return {db,env:{...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'}};
 }
@@ -123,4 +125,332 @@ test('approval route is owner-authenticated and records a real exact-revision de
  const result=await (await route(req('/api/approvals'),env,opts)).json();
  assert.equal(result.approvals.find(a=>a.id==='paypal').decision,'approved');
  assert.equal(db.prepare('SELECT count(*) AS n FROM os_approval_decisions').get().n,1);
+});
+
+test('dashboard approval queue moves confirmed decisions to history and keeps unresolved health visible',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const {dashboard}=await import('../workers/brua1-owner-admin/dashboard.mjs');
+ const nodes=new Map();const make=()=>({value:'',textContent:'',disabled:false,children:[],append(...items){for(const x of items){if(x.parent)x.parent.children=x.parent.children.filter(y=>y!==x);x.parent=this;this.children.push(x)}},replaceChildren(){this.children=[]},addEventListener(){}});
+ const get=id=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id)};
+ get('command-filter').value='all';
+ let rows=[{id:'pending',revision:'v2',title:'Pending decision',scope:'Read only',decision:null},{id:'done',revision:'v1',title:'Completed decision',scope:'Read only',decision:'approved',decidedAt:1700000000}];
+ let fail=false;
+ const fetch=async(path,opts={})=>{
+ if(path==='/api/approvals'&&opts.method==='POST'){const body=JSON.parse(opts.body);rows=rows.map(r=>r.id===body.id&&r.revision===body.revision?{...r,decision:body.decision,decidedAt:1700000000}:r);return {ok:true,json:async()=>body};}
+ if(path==='/api/approvals')return {ok:!fail,status:fail?503:200,json:async()=>({approvals:rows})};
+ if(path.startsWith('/api/commands'))return {ok:true,json:async()=>({commands:[]})};
+ return {ok:false,status:503};
+ };
+ const html=dashboard('fixture');const script=html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+ assert.match(html,/<details><summary id="approval-history-summary">/);assert.match(html,/<details><summary>Verified system health/);
+ runInNewContext(script,{document:{getElementById:get,createElement:make,querySelectorAll:()=>[]},fetch,URLSearchParams});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(get('approval-list').children.length,1);assert.equal(get('approval-history').children.length,1);
+ assert.match(get('approval-notice').textContent,/1 outstanding executive decision/);
+ assert.ok(get('health-verified').children.includes(get('health-commands')));assert.ok(get('health-unresolved').children.includes(get('health-members')));
+ await get('approval-list').children[0].children.at(-1).children[0].onclick();
+ assert.equal(get('approval-list').children.length,0);assert.equal(get('approval-history').children.length,2);assert.equal(get('approval-notice').textContent,'All caught up — No outstanding executive decisions');
+ rows=Array.from({length:100},(_,i)=>({id:'fixture'+i,revision:'v1',decision:'approved'}));await get('approval-refresh').onclick();assert.match(get('approval-notice').textContent,/older requests may exist/);
+ fail=true;await get('approval-refresh').onclick();assert.match(get('approval-notice').textContent,/unavailable/);
+});
+
+test('Central Brain feed is authenticated, read-only, bounded, and fails closed',async()=>{
+ const tabs=[
+ ['Bot Dispatch Center',['Task ID','Assigned Bot','Priority','Command / Instructions','Status','Approval Required','Due (Central)','Last Checked (Central)','Result / Output Link','Notes']],
+ ['QA Review Log',['Content ID','Review date','Issues identified','Severity','Recommended corrections','Review outcome','Resolution status']],
+ ['Approval Queue & Error Log',['Date','Owner/Agent','Type','Source Content ID','Item / Equipment','Lesson Context','Suggested Product Category','Status','Assigned To','Approved Link','Resolution / Notes']],
+ ['Bot Accountability Dashboard',['Section','Protocol / Rule','Owner / Evidence','Status / Notes']],
+ ['COO Publishing Approvals',['Content ID','Version / Asset','QA Outcome','COO Decision','Decision Date (Chicago)','Authorized By','Publishing Status','Platform Confirmation URL','Conditions / Notes','Source QA Row']],
+ ['Boss–Admin Development Bridge',['Message ID','Created (CT)','Sender','Recipient','Priority','Directive / message','Status','Response / evidence','GitHub reference','Updated (CT)']]
+ ];
+ const id='fixture-sheet-id-1234567890123',env={...envBase,OS_BRAIN_ENABLED:'true',OS_BRAIN_SHEET_ID:id,OS_BRAIN_SERVICE_ACCOUNT:'fixture-credential'};
+ let calls=0,broken=false;
+ const brain={tokenProvider:async(raw)=>{assert.equal(raw,'fixture-credential');return 'fixture-token'},fetcher:async(url,o)=>{
+ calls++;const u=new URL(url);assert.equal(u.origin,'https://sheets.googleapis.com');assert.equal(u.pathname,'/v4/spreadsheets/'+id+'/values:batchGet');assert.equal(o.method,'GET');assert.equal(o.headers.Authorization,'Bearer fixture-token');assert.equal(o.redirect,'error');assert.equal(u.searchParams.getAll('ranges').length,6);
+ const ranges=u.searchParams.getAll('ranges');return Response.json({valueRanges:tabs.map(([tab,headers],i)=>({range:ranges[i],values:[...(i===3?[[],[],[]]:[]),broken&&i===0?['changed']:headers,['fixture-row','fixture-bot','high','private-instructions','OPEN','YES','tomorrow','today','private-link',i===0?'private-notes':'updated']]}))});
+ }};
+ const opt={...opts,brain};
+ assert.equal((await route(req('/api/central-brain',''),env,opt)).status,403);
+ assert.equal((await route(req('/api/central-brain',valid,'POST'),env,opt)).status,405);
+ assert.equal((await route(req('/api/central-brain?sheet=other'),env,opt)).status,403);
+ assert.equal((await route(req('/api/central-brain',valid,'GET','https://admin.brua1.com',{'Sec-Fetch-Site':'cross-site'}),env,opt)).status,403);
+ assert.equal((await route(req('/api/central-brain'),{...env,OS_BRAIN_ENABLED:'false'},opt)).status,503);
+ assert.equal(calls,0);
+ const response=await route(req('/api/central-brain'),env,opt);assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/);
+ const data=await response.json();assert.equal(data.sources.length,6);assert.equal(data.sources[0].observed,1);assert.equal(data.sources[0].statusCounts.OPEN,1);assert.equal(data.sources[3].rows[0].row,5);
+ const serialized=JSON.stringify(data);for(const secret of ['fixture-token','fixture-credential','private-notes'])assert.ok(!serialized.includes(secret));
+ broken=true;assert.equal((await route(req('/api/central-brain'),env,opt)).status,503);
+});
+
+test('owner intake records exactly one immutable request without deciding it',async t=>{
+ const db=fixture(t);db.exec(await readFile(new URL('../workers/brua1-owner-admin/approval-schema.sql',import.meta.url),'utf8'));
+ const binding={prepare(sql){const s=db.prepare(sql);const wrap=(args=[])=>({bind:(...a)=>wrap(a),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)});return wrap();}};
+ const env={...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'};
+ const body={department:'qa',priority:'high',sourceId:'QA-001',revision:'a'.repeat(64),title:'Review release',action:'Approve exact video',evidence:'QA Review Log row 15'};
+ const post=(data=body,jwt=valid,origin='https://admin.brua1.com')=>new Request('https://admin.brua1.com/api/approval-intake',{method:'POST',headers:{'Cf-Access-Jwt-Assertion':jwt,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)});
+ assert.equal((await route(post(body,''),env,opts)).status,403);
+ assert.equal((await route(post(body,valid,'https://evil.example'),env,opts)).status,403);
+ assert.equal((await route(post({...body,revision:'latest'}),env,opts)).status,400);
+ assert.equal((await route(post({...body,evidence:'token: fixture-secret'}),env,opts)).status,400);
+ assert.equal((await route(post({...body,department:'unknown'}),env,opts)).status,400);
+ assert.equal((await route(post({...body,decision:'approved'}),env,opts)).status,400);
+ assert.equal((await route(req('/api/approval-intake'),env,opts)).status,405);
+ for(let i=0;i<2;i++)assert.equal((await route(post(),env,opts)).status,200);
+ assert.equal((await route(post({...body,action:'Different scope'}),env,opts)).status,409);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM os_approval_requests WHERE id='intake-qa-qa-001'").get().n,1);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_approval_decisions').get().n,0);
+ const data=await (await route(req('/api/approvals'),env,opts)).json();const item=data.approvals.find(x=>x.id==='intake-qa-qa-001');assert.equal(item.decision,null);assert.match(item.scope,/QA Review Log row 15/);
+ assert.equal((await route(post({...body,revision:'b'.repeat(64)}),env,opts)).status,200);
+});
+
+const agentHost='https://agent-fixture.invalid';
+const bossToken='a'.repeat(64),adminToken='b'.repeat(64);
+const sha256=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
+async function agentFixture(t){
+ const {db,env}=commandFixture(t);
+ const agents={COMMAND_DB:env.COMMAND_DB,OS_AGENTS_ENABLED:'true',AGENT_GATEWAY_ORIGIN:agentHost,AGENT_BOSS_SHA256:await sha256(bossToken),AGENT_ADMIN_SHA256:await sha256(adminToken)};
+ const call=(path,data={},token=bossToken,now=1000,override={},headers={})=>agentRoute(new Request(agentHost+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...headers},body:JSON.stringify(data)}),{...agents,...override},{now});
+ const enqueue=async recipient=>(await (await route(submit({...sample(),recipient}),env,opts)).json()).id;
+ return {db,env,agents,call,enqueue};
+}
+test('agent gateway fails closed on missing credentials, duplicate identities, disabled service, browser and member binding',async t=>{
+ const {call,enqueue,agents,db}=await agentFixture(t);await enqueue('boss');
+ for(const [token,over,headers,expected] of [
+  ['x'.repeat(64),{}, {},403],[bossToken,{AGENT_ADMIN_SHA256:agents.AGENT_BOSS_SHA256},{},403],
+  [bossToken,{OS_AGENTS_ENABLED:'false'},{},503],[bossToken,{NETWORK_DB:{}},{},503],
+  [bossToken,{},{Origin:agentHost},403],[bossToken,{},{Cookie:'x=1'},403],[bossToken,{},{'Sec-Fetch-Site':'same-origin'},403]
+ ])assert.equal((await call('/claim',{},token,1000,over,headers)).status,expected);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_agent_runs').get().n,0);
+});
+test('role isolation, concurrent claims, lease proof, start/finish retry and owner result readback',async t=>{
+ const {call,enqueue,env,db}=await agentFixture(t);
+ const bossId=await enqueue('boss'),adminId=await enqueue('website_admin');
+ await enqueue('boss');
+ const both=await Promise.all([call('/claim'),call('/claim')]);const got=await Promise.all(both.map(r=>r.json()));
+ assert.equal(got.filter(x=>x.command).length,1);const c=got.find(x=>x.command).command;assert.equal(c.recipient,'boss');assert.equal(c.attempts,1);
+ const a=(await (await call('/claim',{},adminToken)).json()).command;assert.equal(a.id,adminId);
+ const lease={id:c.id,leaseToken:c.leaseToken};
+ assert.equal((await call('/start',lease,adminToken)).status,409);
+ assert.equal((await call('/start',{...lease,leaseToken:'0'.repeat(64)})).status,409);
+ assert.equal((await call('/finish',{...lease,status:'completed',result:'Review done'})).status,409);
+ assert.equal((await call('/start',lease)).status,200);assert.equal((await call('/start',lease)).status,200);
+ assert.equal((await call('/finish',{...lease,status:'completed',result:'password: dummysecret'})).status,400);
+ const done={...lease,status:'completed',result:'Review done'};
+ assert.equal((await call('/finish',done)).status,200);assert.equal((await call('/finish',done)).status,200);
+ assert.equal((await call('/finish',{...done,result:'Changed'})).status,409);
+ const read=await (await route(req('/api/commands/'+c.id),env,opts)).json();
+ assert.equal(read.result,'Review done');assert.equal(read.status,'completed');assert.equal(read.attempts,1);assert.ok(!JSON.stringify(read).includes(c.leaseToken));
+ assert.deepEqual(db.prepare('SELECT status FROM os_command_events WHERE command_id=? ORDER BY event_id').all(c.id).map(x=>x.status),['queued','claimed','in_progress','completed']);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_agent_runs WHERE recipient=?').get('boss').n,1);
+});
+test('expired unstarted leases retry at most three times; expired started work is blocked rather than repeated',async t=>{
+ const {call,enqueue,db}=await agentFixture(t);
+ const id=await enqueue('boss');
+ const one=(await (await call('/claim',{},bossToken,1000)).json()).command;assert.equal(one.id,id);
+ const two=(await (await call('/claim',{},bossToken,1900)).json()).command;assert.equal(two.attempts,2);
+ assert.equal((await call('/start',{id,leaseToken:one.leaseToken},bossToken,1900)).status,409);
+ const three=(await (await call('/claim',{},bossToken,2800)).json()).command;assert.equal(three.attempts,3);
+ assert.equal((await (await call('/claim',{},bossToken,3700)).json()).command,null);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(id).status,'failed');
+ const second=await enqueue('boss');const c=(await (await call('/claim',{},bossToken,4000)).json()).command;assert.equal(c.id,second);
+ assert.equal((await call('/start',{id:second,leaseToken:c.leaseToken},bossToken,4001)).status,200);
+ assert.equal((await (await call('/claim',{},bossToken,4900)).json()).command,null);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(second).status,'blocked');
+ assert.equal((await call('/finish',{id:second,leaseToken:c.leaseToken,status:'completed',result:'Late result'},bossToken,4900)).status,409);
+});
+
+test('existing owner commands stay readable before runtime migration; gateway fails closed until installed',async t=>{
+ const db=fixture(t);db.exec(commandSchema);
+ const binding={prepare(sql){const s=db.prepare(sql);const wrap=(args=[])=>({bind:(...a)=>wrap(a),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)});return wrap();}};
+ const env={...envBase,COMMAND_DB:binding,OS_COMMANDS_ENABLED:'true'};
+ const created=await (await route(submit(sample()),env,opts)).json();assert.equal(created.status,'queued');
+ const before=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(before.status,'queued');assert.equal(before.result,undefined);
+ const list=await (await route(req('/api/commands'),env,opts)).json();assert.equal(list.commands.length,1);
+ const agentEnv={COMMAND_DB:binding,OS_AGENTS_ENABLED:'true',AGENT_GATEWAY_ORIGIN:agentHost,AGENT_BOSS_SHA256:await sha256(bossToken),AGENT_ADMIN_SHA256:await sha256(adminToken)};
+ const claim=()=>agentRoute(new Request(agentHost+'/claim',{method:'POST',headers:{Authorization:'Bearer '+bossToken,'Content-Type':'application/json'},body:'{}'}),agentEnv);
+ assert.equal((await claim()).status,503);
+ db.exec(agentSchema);db.exec(agentSchema);
+ const after=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(after.status,'queued');assert.equal(after.result,null);assert.equal(after.attempts,0);
+ assert.equal((await (await claim()).json()).command.id,created.id);
+});
+
+import './os-agent-transport.test.mjs';
+
+const reportingSchema=await readFile(new URL('../workers/brua1-owner-admin/reporting-schema.sql',import.meta.url),'utf8');
+const consolidatedApprovalsSchema=await readFile(new URL('../workers/brua1-owner-admin/approval-schema.sql',import.meta.url),'utf8');
+const {runGatewayQA}=await import('../workers/brua1-owner-admin/gateway-qa.mjs');
+const {runScheduledAgents}=await import('../workers/brua1-owner-admin/agent-runner.mjs');
+const {projectBrain}=await import('../workers/brua1-owner-admin/central-brain.mjs');
+function consolidatedFixture(t){
+ const {db,env}=commandFixture(t);db.exec(consolidatedApprovalsSchema);db.exec(reportingSchema);db.exec(reportingSchema);
+ return {db,env};
+}
+test('unified system health is owner-only, reports counts and labels stale snapshots without inventing provider data',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ await route(submit(sample()),env,opts);
+ db.prepare('INSERT INTO os_reporting_snapshots VALUES(?,?,?)').run('metricool',now-7200,JSON.stringify({scope:'Synthetic fixture, not live',metrics:[{label:'Scheduled videos',value:6}]}));
+ db.prepare('INSERT INTO os_reporting_snapshots VALUES(?,?,?)').run('paypal',now,JSON.stringify({scope:'Invalid',metrics:[{label:'password: fake',value:1}]}));
+ assert.equal((await route(req('/api/system-health',''),env,opts)).status,403);
+ assert.equal((await route(req('/api/system-health',valid,'POST'),env,opts)).status,405);
+ assert.equal((await route(req('/api/system-health?source=other'),env,opts)).status,403);
+ const x=await (await route(req('/api/system-health'),env,opts)).json();
+ assert.equal(x.commandCounts.queued,1);assert.equal(x.pendingApprovals,4);assert.equal(x.recordedRuns,0);
+ assert.equal(x.snapshots.metricool.state,'stale_snapshot');assert.equal(x.snapshots.metricool.metrics[0].value,6);
+ assert.equal(x.snapshots.paypal.state,'not_connected');
+});
+test('private real-runtime QA harness exercises isolated command lifecycle without network or inference',async t=>{
+ const {db,env}=consolidatedFixture(t),id=crypto.randomUUID();
+ db.exec("CREATE TABLE os_gateway_qa(id TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT)");
+ db.prepare("INSERT INTO os_gateway_qa(id,state) VALUES(?,'pending')").run(id);
+ db.prepare("INSERT INTO os_commands VALUES(?,?,?,?,?,'queued',?,?)").run(id,id,'boss','status_report','Synthetic private gateway verification',now,now);
+ const qa={COMMAND_DB:env.COMMAND_DB,OS_QA_ENABLED:'true',OS_QA_COMMAND_ID:id,OS_AGENTS_ENABLED:'false',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await Promise.all([runGatewayQA(qa),runGatewayQA(qa)]);
+ assert.equal(db.prepare('SELECT state FROM os_gateway_qa WHERE id=?').get(id).state,'passed');
+ assert.deepEqual(db.prepare('SELECT status FROM os_command_events WHERE command_id=? ORDER BY event_id').all(id).map(x=>x.status),['queued','claimed','in_progress','completed']);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_ai_daily_usage').get().n,0);
+});
+test('optional runner is disabled by default; explicit mock inference is bounded and never writes code',async t=>{
+ const {db,env}=consolidatedFixture(t);let calls=0;
+ const model={run:async(_model,body)=>{calls++;assert.equal(body.max_tokens,400);assert.match(body.messages[0].content,/read-only/);return {response:'Verified reporting assessment.'}}};
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:model,OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ const first={...sample(),action:'dashboard_fix'};await route(submit(first),env,opts);
+ const second={...sample(),recipient:'website_admin',action:'status_report'};await route(submit(second),env,opts);
+ assert.equal((await runScheduledAgents({...ready,OS_RUNNER_ENABLED:'false'})).state,'disabled');assert.equal(calls,0);
+ await runScheduledAgents(ready,{now});
+ assert.equal(calls,1);assert.equal(db.prepare("SELECT status FROM os_commands WHERE request_id=?").get(first.requestId).status,'approval_required');
+ assert.equal(db.prepare("SELECT status FROM os_commands WHERE request_id=?").get(second.requestId).status,'completed');
+ await route(submit({...sample(),action:'status_report'}),env,opts);await runScheduledAgents(ready,{now});assert.equal(calls,1);
+});
+test('approval pages retain global counts and urgent requests are prioritized',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const insert=db.prepare('INSERT INTO os_approval_requests VALUES(?,?,?,?,?)');
+ for(let i=0;i<103;i++)insert.run('fixture-'+i,'v1','Fixture','Review',now+i);
+ insert.run('intake-qa-urgent','v1','Urgent','Department: qa | Priority: urgent | Source: urgent | Requested action: Review | Evidence reference: fixture',1);
+ const a=await (await route(req('/api/approvals'),env,opts)).json();const b=await (await route(req('/api/approvals?page=2'),env,opts)).json();
+ assert.equal(a.total,108);assert.equal(b.pendingTotal,108);assert.equal(a.approvals[0].id,'intake-qa-urgent');assert.equal(b.approvals.length,8);assert.equal(b.integrationApprovals.length,4);
+ assert.equal((await route(req('/api/approvals?page=0'),env,opts)).status,400);
+});
+
+test('runner rejects missing model binding, unsafe configuration and any membership binding before claiming',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const body=sample();await route(submit(body),env,opts);
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;throw Error('must not invoke')}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ for(const change of [{AI:undefined},{NETWORK_DB:{}},{OS_AGENTS_ENABLED:'false'},{OS_AI_MODEL:'https://untrusted.example'},{OS_AI_DAILY_CALLS:'0'},{OS_AI_DAILY_CALLS:'21'},{OS_AI_DAILY_CALLS:'1.5'},{AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev/path'}]){
+  assert.equal((await runScheduledAgents({...ready,...change},{now})).state,'disabled');
+ }
+ assert.equal(calls,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_ai_daily_usage').get().n,0);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE request_id=?').get(body.requestId).status,'queued');
+});
+test('runner records model failures without retrying or exposing provider errors',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const body={...sample(),action:'status_report'};await route(submit(body),env,opts);
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;throw Error('Synthetic private provider failure')}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'2',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await runScheduledAgents(ready,{now});await runScheduledAgents(ready,{now});
+ assert.equal(calls,1);
+ const c=db.prepare('SELECT id,status FROM os_commands WHERE request_id=?').get(body.requestId);
+ assert.equal(c.status,'failed');
+ const run=db.prepare('SELECT result,attempts FROM os_agent_runs WHERE command_id=?').get(c.id);
+ assert.equal(run.result,'Model response unavailable; no action performed.');assert.equal(run.attempts,1);
+ assert.equal(db.prepare('SELECT calls FROM os_ai_daily_usage').get().calls,1);
+});
+test('two simultaneous runners share one persistent model quota; results are readable by owner',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ for(const recipient of ['boss','website_admin'])await route(submit({...sample(),recipient,action:'status_report'}),env,opts);
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;return {response:'Synthetic read-only assessment.'}}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await Promise.all([runScheduledAgents(ready,{now}),runScheduledAgents(ready,{now})]);
+ assert.equal(calls,1);assert.equal(db.prepare('SELECT calls FROM os_ai_daily_usage').get().calls,1);
+ const c=db.prepare("SELECT id FROM os_commands WHERE status='completed'").all();
+ assert.equal(c.length,1);
+ const response=await route(req('/api/commands/'+c[0].id),env,opts);
+ assert.equal(response.status,200);
+ const result=await response.json();
+ assert.equal(result.status,'completed');assert.match(result.result,/Read-only AI assessment; no external action performed/);
+ assert.ok(!JSON.stringify(result).includes('lease_hash'));
+});
+test('model text resembling credentials is blocked instead of recorded',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const body={...sample(),action:'status_report'};await route(submit(body),env,opts);
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>({response:'password: synthetic-fixture'})},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'1',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await runScheduledAgents(ready,{now});
+ const c=db.prepare('SELECT id,status FROM os_commands WHERE request_id=?').get(body.requestId);
+ assert.equal(c.status,'blocked');
+ assert.equal(db.prepare('SELECT result FROM os_agent_runs WHERE command_id=?').get(c.id).result,'Model response could not be safely recorded; owner review required.');
+});
+
+const directSchema=await readFile(new URL('../workers/brua1-owner-admin/direct-command-schema.sql',import.meta.url),'utf8');
+test('direct command is owner-only, distinct, audited, idempotent and backward compatible',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const old=sample();const original=await (await route(submit(old),env,opts)).json();
+ const body={...sample(),action:'direct_command',instructions:'Coordinate with Website Admin. Review pending tasks and report blockers.'};
+ assert.equal((await route(submit(body),env,opts)).status,503);
+ db.exec(directSchema);
+ assert.equal((await route(submit(body,'https://admin.brua1.com',''),env,opts)).status,403);
+ assert.equal((await route(submit(body,'https://other.example'),env,opts)).status,403);
+ const result=await route(submit(body),env,opts);assert.equal(result.status,202);
+ const created=await result.json();assert.equal(created.status,'queued');
+ assert.deepEqual(await (await route(submit(body),env,opts)).json(),created);
+ assert.equal((await route(submit({...body,action:'status_report'}),env,opts)).status,409);
+ const direct=await (await route(req('/api/commands/'+created.id),env,opts)).json();
+ assert.equal(direct.action,'direct_command');assert.equal(direct.instructions,body.instructions);assert.equal(direct.attempts,0);
+ const previous=await (await route(req('/api/commands/'+original.id),env,opts)).json();
+ assert.equal(previous.action,old.action);assert.equal(previous.status,'queued');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_command_events').get().n,2);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs').get().n,0);
+ assert.equal(db.prepare('SELECT direct_command FROM os_commands WHERE id=?').get(created.id).direct_command,1);
+ assert.match(await (await route(req(),env,opts)).text(),/<option value="direct_command">Direct command<\/option>/);
+});
+test('direct command stays queued while read-only runner processes ordinary commands',async t=>{
+ const {db,env}=consolidatedFixture(t);db.exec(directSchema);
+ const direct=await (await route(submit({...sample(),action:'direct_command'}),env,opts)).json();
+ const status=await (await route(submit({...sample(),action:'status_report'}),env,opts)).json();
+ let calls=0;
+ const ready={COMMAND_DB:env.COMMAND_DB,AI:{run:async()=>{calls++;return {response:'Synthetic read-only assessment.'}}},OS_AGENTS_ENABLED:'true',OS_RUNNER_ENABLED:'true',OS_AI_MODEL:'@cf/fixture/model',OS_AI_DAILY_CALLS:'2',AGENT_GATEWAY_ORIGIN:'https://fixture.workers.dev'};
+ await runScheduledAgents(ready,{now});
+ assert.equal(calls,1);
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(direct.id).status,'queued');
+ assert.equal(db.prepare('SELECT status FROM os_commands WHERE id=?').get(status.id).status,'completed');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs WHERE command_id=?').get(direct.id).n,0);
+});
+
+test('dedicated platform charts render actual observations, gaps, metric switching and unavailable Amazon reports',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const {analyticsScript}=await import('../workers/brua1-owner-admin/analytics-ui.mjs');
+ const nodes=new Map(),make=tag=>({tag,children:[],attrs:{},textContent:'',value:'',append(...n){this.children.push(...n)},replaceChildren(){this.children=[]},setAttribute(k,v){this.attrs[k]=v}});
+ const get=id=>{if(!nodes.has(id))nodes.set(id,make('div'));return nodes.get(id)};
+ const ctx={document:{createElement:make,createElementNS:(_ns,tag)=>make(tag)},el:get,date:()=> 'fixture date'};
+ const metricool={state:'snapshot',observedAt:1700000000,metrics:[{label:'youtube Subscribers (latest 20261127)',value:1100},{label:'youtube Video views (5/7 days reported)',value:4687},{label:'youtube daily views 2026-11-23',value:'[733,737,1868,675,674,null,null]'},{label:'youtube daily audience 2026-11-23',value:'[1100,1100,1100,1100,1100,null,null]'}]};
+ runInNewContext(analyticsScript,ctx);
+ ctx.renderPlatformAnalytics({metricool});
+ const cards=get('analytics-cards').children;
+ assert.equal(cards.length,6);assert.equal(cards[0].children[0].textContent,'YouTube');
+ const walk=(n)=>[n,...n.children.flatMap(walk)];
+ const yt=walk(cards[0]);assert.equal(yt.filter(n=>n.tag==='rect').length,5);
+ assert.equal(yt.filter(n=>n.tag==='text'&&n.textContent==='—').length,2);
+ assert.ok(yt.some(n=>n.textContent==='4,687'));assert.ok(yt.some(n=>n.textContent==='1,100'));
+ const picker=yt.find(n=>n.tag==='select');picker.value='audience';picker.onchange();assert.equal(walk(cards[0]).filter(n=>n.tag==='rect').length,5);
+ assert.ok(walk(cards[3]).some(n=>n.textContent==='Reporting access pending'));
+ assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-11-23',value:'[1,-2,3,4,5,6,7]'}],'youtube','views'),null);
+ assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-02-30',value:'[1,2,3,4,5,6,7]'}],'youtube','views'),null);
+ ctx.renderPlatformAnalytics(null);assert.equal(get('analytics-cards').children.length,6);assert.match(get('analytics-notice').textContent,/No verified/);
+ const html=await (await route(req(),envBase,opts)).text();assert.equal((html.match(/id="analytics"/g)||[]).length,1);assert.match(html,/Business analytics/);assert.match(html,/<a href="#analytics">Analytics<\/a>/);
+});
+
+test('compact connection overview keeps authorization and readiness separate and moves reports to departments',async()=>{
+ const html=await (await route(req(),envBase,opts)).text();
+ const integration=html.match(/<section class="panel" id="integrations"[\s\S]*?<\/section>/)[0];
+ assert.equal((integration.match(/class="integration-row"/g)||[]).length,4);
+ for(const id of ['integration-approval-central-brain','integration-approval-paypal','integration-approval-metricool','integration-approval-agent-execution','brain-connection-status','paypal-connection-status','metricool-connection-status','runner-connection-status'])assert.equal((integration.match(new RegExp('id="'+id+'"','g'))||[]).length,1);
+ for(const href of ['#executive-briefing','#commerce','#analytics','#command-title'])assert.ok(integration.includes('href="'+href+'"'));
+ assert.ok(!integration.includes('id="metricool-report"'));assert.ok(!integration.includes('id="paypal-report"'));
+ assert.match(html,/<article class="department" id="commerce">[\s\S]*?id="paypal-report"[\s\S]*?<\/article>/);
+ assert.match(html,/<article class="department" id="content">[\s\S]*?id="metricool-report"[\s\S]*?<\/article>/);
+ assert.match(integration,/<summary>Technical checks &amp; connection details<\/summary>/);
+ assert.match(integration,/Approval does not activate a connection/);
+ for(const id of ['metricool-report','paypal-report','health-verified','health-unresolved'])assert.equal((html.match(new RegExp('id="'+id+'"','g'))||[]).length,1);
 });

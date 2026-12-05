@@ -6,8 +6,14 @@ export async function approvals(request,env,origin){
  const db=env.COMMAND_DB;
  try{
  if(request.method==='GET'){
- const rows=await db.prepare("SELECT r.id,r.revision,r.title,r.scope,r.created_at AS createdAt,d.decision,d.decided_at AS decidedAt FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision ORDER BY r.created_at DESC,r.id,r.revision LIMIT 100").all();
- return reply(200,{approvals:rows.results});
+ // Pending decisions first, then urgency, then deterministic revision order.
+ const url=new URL(request.url),raw=url.searchParams.get('page')??'1';
+ if([...url.searchParams.keys()].some(k=>k!=='page')||url.searchParams.getAll('page').length>1||!/^([1-9][0-9]{0,3})$/.test(raw))return reply(400,{error:'Invalid approval page'});
+ const page=Number(raw),offset=(page-1)*100;
+ const rows=await db.prepare("SELECT r.id,r.revision,r.title,r.scope,r.created_at AS createdAt,d.decision,d.decided_at AS decidedAt, SUM(CASE WHEN d.decision IS NULL THEN 1 ELSE 0 END) OVER () AS pendingTotal, COUNT(*) OVER () AS total FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision ORDER BY CASE WHEN d.decision IS NULL THEN 0 ELSE 1 END, CASE WHEN d.decision IS NULL AND r.scope LIKE 'Department: % | Priority: urgent | Source: %' THEN 0 WHEN d.decision IS NULL AND r.scope LIKE 'Department: % | Priority: high | Source: %' THEN 1 WHEN d.decision IS NULL AND r.scope LIKE 'Department: % | Priority: low | Source: %' THEN 3 ELSE 2 END,r.created_at DESC,r.id,r.revision LIMIT 100 OFFSET ?").bind(offset).all();
+ const first=rows.results[0]??await db.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN d.decision IS NULL THEN 1 ELSE 0 END),0) AS pendingTotal FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision").bind().first();
+ const integrations=await db.prepare("SELECT r.id,r.revision,d.decision,d.decided_at AS decidedAt FROM os_approval_requests r LEFT JOIN os_approval_decisions d ON r.id=d.id AND r.revision=d.revision WHERE r.revision='v1' AND r.id IN ('central-brain','paypal','metricool','agent-execution')").bind().all();
+ return reply(200,{page,pageSize:100,pendingTotal:first?.pendingTotal??0,total:first?.total??0,integrationApprovals:integrations.results,approvals:rows.results.map(({pendingTotal,total,...row})=>row)});
  }
  if(request.method!=='POST')return reply(405,{error:'Method not allowed'});
  if(request.headers.get('Origin')!==origin||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return reply(403,{error:'Origin or content type not allowed'});

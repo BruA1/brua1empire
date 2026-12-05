@@ -18,11 +18,11 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
  const requestedChannel=new URLSearchParams(location.search).get("channel")||"";
  let initialChannelJump=Boolean(requestedChannel);
  let token="";try{token=sessionStorage.getItem("brua1_network_session")||"";}catch{}let config=null,health=null,communityJoined=false,selectedChannel=null,selectedThread=null,chatTimer=null,chatGeneration=0,chatBusy=false,lastChatSignature="";
- let currentMemberId=null,profileViewSeq=0,ownActivitySeq=0,postBusy=false,postCommunities=[],authConfig=null,turnstilePromise=null;
+ let currentMemberId=null,profileViewSeq=0,ownActivitySeq=0,postBusy=false,postCommunities=[];
  const roleInputs=new Map();
  for(const [group,roles] of Object.entries(professionGroups)){const optgroup=node("optgroup");optgroup.label=group;by("live-role-filter").append(optgroup);const field=node("fieldset"),legend=node("legend",group);field.append(legend);by("profile-roles").append(field);for(const [key,label] of Object.entries(roles)){const option=node("option",label);option.value=key;optgroup.append(option);const wrap=node("label",label),cb=node("input");cb.type="checkbox";cb.value=key;wrap.prepend(cb);field.append(wrap);roleInputs.set(key,cb);}}
  function stopChat(){if(chatTimer!==null)clearInterval(chatTimer);chatTimer=null;chatGeneration++;chatBusy=false;lastChatSignature="";}
- function lockWorkspace(){stopChat();by("paypal-payment-management").hidden=true;communityJoined=false;currentMemberId=null;profileViewSeq++;by("upgrade-password-panel").hidden=true;for(const id of ["upgrade-email","upgrade-code","upgrade-password","upgrade-confirm"])by(id).value="";clearPostComposer();by("member-profile-view").hidden=true;by("member-profile-content").replaceChildren();workspace.hidden=true;by("live-messages").replaceChildren();by("live-compose").replaceChildren();by("live-directory").replaceChildren();}
+ function lockWorkspace(){stopChat();by("paypal-payment-management").hidden=true;communityJoined=false;currentMemberId=null;profileViewSeq++;clearPostComposer();by("member-profile-view").hidden=true;by("member-profile-content").replaceChildren();workspace.hidden=true;by("live-messages").replaceChildren();by("live-compose").replaceChildren();by("live-directory").replaceChildren();}
  async function loadProfile(){const r=await api("profile"),p=r.profile;for(const [id,key] of [["profile-name","display_name"],["profile-location","location"],["profile-genres","genres"],["profile-skills","instruments"],["profile-url","portfolio_url"],["profile-bio","bio"]])by(id).value=p[key]||"";for(const [key,cb] of roleInputs)cb.checked=r.roles.includes(key);by("profile-visible").checked=!!p.directory_visible;by("profile-available").checked=!!p.available;communityJoined=!!p.directory_visible;renderParticipation();}
  by("profile-save").addEventListener("click",async()=>{const b=by("profile-save"),status=by("profile-status");b.disabled=true;try{const roles=[...roleInputs].filter(([,cb])=>cb.checked).map(([k])=>k);if(roles.length>10)throw Error("Choose up to 10 professions.");await api("profile",{displayName:by("profile-name").value,bio:by("profile-bio").value,location:by("profile-location").value,genres:by("profile-genres").value,instruments:by("profile-skills").value,portfolioUrl:by("profile-url").value,roles,available:by("profile-available").checked,directoryVisible:by("profile-visible").checked});communityJoined=by("profile-visible").checked;renderParticipation();status.textContent=communityJoined?"Profile saved. You are now in the member directory and can join chats.":"Private profile saved. Community participation is off.";await Promise.all([loadDirectory(),loadChannels()]);}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});
  const setStatus=s=>status.textContent=s;
@@ -35,39 +35,13 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
  function action(label,fn){const b=node("button",label);b.type="button";b.addEventListener("click",async()=>{b.disabled=true;try{await fn()}catch(e){setStatus(e.message)}finally{b.disabled=false}});return b;}
  function textInput(label,secret=false){const wrap=node("label",label),input=node("input");input.type=secret?"password":"text";input.autocomplete=secret?"off":"off";wrap.append(input);return [wrap,input]}
  function setToken(t){if(typeof t!=="string"||!/^[a-f0-9]{64}$/.test(t))throw Error("Server did not return a valid session.");token=t;try{sessionStorage.setItem("brua1_network_session",t);}catch{setStatus("Signed in for this page only; your browser blocks session storage.");}}
- function loadTurnstile(){
-  if(window.turnstile)return Promise.resolve(window.turnstile);
-  if(!turnstilePromise)turnstilePromise=new Promise((resolve,reject)=>{const script=node("script");script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";script.async=true;script.addEventListener("load",()=>window.turnstile?resolve(window.turnstile):reject(Error("Verification unavailable")));script.addEventListener("error",()=>reject(Error("Verification unavailable")));document.head.append(script);});
-  return turnstilePromise;
- }
- const verificationSetup=new Set();
- async function setupVerification(purpose){
-  const prefix=purpose==="signup"?"beta":purpose,challengeId=prefix+"-challenge",send=by(prefix+(purpose==="signup"?"-send-code":"-send")),notice=by(prefix+(purpose==="signup"?"-register-status":"-status"));
-  if(verificationSetup.has(purpose))return;verificationSetup.add(purpose);
-  const ts=await loadTurnstile();let tokenValue="",busy=false,widget;
-  const ready=()=>{send.disabled=busy||!tokenValue;};
-  widget=ts.render("#"+challengeId,{sitekey:authConfig.siteKey,action:"founding_signup",callback:t=>{tokenValue=t;ready();},"expired-callback":()=>{tokenValue="";ready();},"error-callback":()=>{tokenValue="";ready();notice.textContent="Security check unavailable. Reload and retry.";}});
-  send.addEventListener("click",async()=>{
-   if(busy||!tokenValue)return;
-   const email=by(prefix+"-email").value.trim();if(!email||!by(prefix+"-email").checkValidity()){notice.textContent="Enter a valid email address.";return;}
-   busy=true;ready();notice.textContent="Requesting verification code…";
-   try{await api("auth/email-code",{email,purpose,challengeToken:tokenValue},purpose==="upgrade");notice.textContent="If eligible, check your email for the verification code. If you already have an account, sign in or reset your password instead.";}
-   catch(e){notice.textContent=e.status===429?"Too many requests. Try again later.":"Verification could not be sent. Complete the security check and retry.";}
-   finally{tokenValue="";busy=false;ready();try{ts.reset(widget);}catch{}}
-  });
- }
- function passwordPair(prefix){const p=by(prefix+"-password").value;if(p.length<15||p.length>128||p!==by(prefix+"-confirm").value)throw Error("Use at least 15 characters and confirm the same password.");return p;}
- function bindPasswordChange(purpose){
-  const b=by(purpose+"-save"),notice=by(purpose+"-status");
-  b.addEventListener("click",async()=>{b.disabled=true;try{const password=passwordPair(purpose),email=by(purpose+"-email").value.trim(),emailCode=by(purpose+"-code").value.trim().toLowerCase();if(!email||!/^[a-f0-9]{64}$/.test(emailCode))throw Error("Enter your email and the complete verification code.");const r=await api("auth/"+(purpose==="upgrade"?"upgrade-password":"reset-password"),{email,password,emailCode},purpose==="upgrade");setToken(r.sessionToken);for(const id of ["-password","-confirm","-code"])by(purpose+id).value="";notice.textContent="Password saved.";await afterLogin({focus:true});}catch(e){notice.textContent=e.status===409?"That email is already linked or the code was used. Sign in to the existing account.":e.status?"Password change not confirmed. Check your email code and try again.":e.message;}finally{b.disabled=false;}});
- }
  async function checkAccess({focus=false}={}){
   let me;
   try{me=await api("me");}
   catch(e){lockWorkspace();by("member-signin-panel").hidden=false;by("retry-workspace").hidden=e.status===401;if(e.status===401){forgetSession();by("logout-member").hidden=true;signInStatus("Your session is not active. Sign in again with your saved access key.");setStatus("Sign in to unlock the community.");}else{setStatus("Your session could not be checked. Retry loading the community.");}return false;}
   by("paypal-payment-management").hidden=!(health?.billingEnabled===true&&config&&!me.freeBeta);
   by("member-signin-panel").hidden=true;by("beta-registration").hidden=true;workspace.hidden=false;by("logout-member").hidden=false;
-  currentMemberId=me.member.id;by("upgrade-password-panel").hidden=!health?.passwordAuthEnabled||me.passwordConfigured;if(!by("upgrade-password-panel").hidden)setupVerification("upgrade").catch(()=>{by("upgrade-status").textContent="Verification unavailable. Reload to try again.";});by("member-welcome").textContent="Welcome, "+me.member.display_name+"!";
+  currentMemberId=me.member.id;by("member-welcome").textContent="Welcome, "+me.member.display_name+"!";
   setStatus(me.freeBeta?"Signed in successfully — free founding membership active.":"Signed in successfully — membership active.");
   if(focus&&!initialChannelJump){by("member-welcome").focus({preventScroll:true});by("member-welcome").scrollIntoView({block:"start"});}
   const profileResult=await Promise.allSettled([loadProfile()]);const results=[...profileResult,...await Promise.allSettled([loadDirectory(),loadChannels()])];
@@ -93,10 +67,9 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
   if(!health.memberApiEnabled)return;
   account.hidden=false;by("member-signin-link").hidden=false;
   if(health.billingEnabled){config=await api("billing/config",undefined,false);by("membership-terms-link").href=config.termsUrl;billing.textContent="Sign in to subscribe. Recurring payment approval takes place on PayPal.";}
-  if(health.passwordAuthEnabled){authConfig=await api("auth/config",undefined,false);by("password-login-panel").hidden=false;by("signin-instructions").textContent="Sign in with your email and personal password. Founding members with an old access key can use it once to upgrade their existing account.";by("password-login").addEventListener("click",async()=>{const b=by("password-login");b.disabled=true;try{const r=await api("auth/password-login",{email:by("login-email").value,password:by("login-password").value},false);setToken(r.sessionToken);by("login-password").value="";await afterLogin({focus:true});}catch(e){signInStatus(e.status===429?"Too many attempts. Try later.":"Sign-in not accepted. Check your email and password.");}finally{b.disabled=false;}});by("login-password").addEventListener("keydown",e=>{if(e.key==="Enter"&&!by("password-login").disabled)by("password-login").click();});bindPasswordChange("reset");bindPasswordChange("upgrade");by("reset-password-panel").addEventListener("toggle",()=>{if(by("reset-password-panel").open)setupVerification("reset").catch(()=>{by("reset-status").textContent="Verification unavailable. Reload to try again.";});});}
-  const [a,access]=textInput(health.passwordAuthEnabled?"Legacy access key (existing members only)":"Private access key",true);access.autocomplete="current-password";
+  const [a,access]=textInput("Private access key",true);access.autocomplete="current-password";
   access.placeholder="Paste your saved private access key";access.maxLength=128;access.spellcheck=false;access.autocapitalize="none";
-  const signIn=action(health.passwordAuthEnabled?"Sign in with legacy key":"Sign in",async()=>{const key=access.value.trim().toLowerCase();if(!/^[a-f0-9]{64}$/.test(key)){signInStatus("Enter the full 64-character private access key from your account registration.");return;}
+  const signIn=action("Sign in",async()=>{const key=access.value.trim().toLowerCase();if(!/^[a-f0-9]{64}$/.test(key)){signInStatus("Enter the full 64-character private access key from your account registration.");return;}
    signInStatus("Checking your access key…");
    try{const r=await api("auth/login",{accessKey:key},false);setToken(r.sessionToken);access.value="";signInStatus("Access key accepted.");await afterLogin({focus:true});}
    catch(e){signInStatus(e.status===401?"Sign-in was not accepted. Check your saved access key; too many active sessions can also prevent login.":e.status===503?"Sign-in service is temporarily unavailable.":"Sign-in could not reach the server. Check your connection and try again.");}
@@ -120,22 +93,19 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
     by("beta-registration").hidden=false;
     let challengeToken="",widget=null,busy=false,created=false;
     const register=by("beta-register"),rs=by("beta-register-status");
-    const ready=()=>{register.disabled=busy||created||(beta.passwordAuthEnabled?!/^[a-f0-9]{64}$/.test(by("beta-email-code").value.trim().toLowerCase()):!challengeToken);};
+    const ready=()=>{register.disabled=busy||created||!challengeToken;};
     const resetChallenge=()=>{challengeToken="";ready();if(widget!==null)try{window.turnstile.reset(widget);}catch{rs.textContent="Refresh this page to restart security verification.";}};
-    if(beta.passwordAuthEnabled){by("signup-password-fields").hidden=false;by("beta-email-code").addEventListener("input",ready);await setupVerification("signup");}else{
     const challengeScript=node("script");challengeScript.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";challengeScript.async=true;
     challengeScript.addEventListener("load",()=>{widget=window.turnstile.render("#beta-challenge",{sitekey:beta.siteKey,action:"founding_signup",callback:t=>{challengeToken=t;ready();},"expired-callback":()=>{challengeToken="";ready();if(!busy&&!created)rs.textContent="Security verification expired. Complete the refreshed check and try again.";}, "error-callback":()=>{challengeToken="";ready();if(!created)rs.textContent="Security verification unavailable. Open brua1.com in Chrome or Safari and refresh.";}});});
-    challengeScript.addEventListener("error",()=>{rs.textContent="Security verification could not load. Open brua1.com in Chrome or Safari and refresh.";});document.head.append(challengeScript);}
+    challengeScript.addEventListener("error",()=>{rs.textContent="Security verification could not load. Open brua1.com in Chrome or Safari and refresh.";});document.head.append(challengeScript);
     register.addEventListener("click",async()=>{if(busy||created)return;
      if(!by("beta-adult").checked||!by("beta-consent").checked||!by("beta-name").value.trim()){rs.textContent="Enter a name and accept both confirmations.";return;}
-     if(!beta.passwordAuthEnabled&&!challengeToken){rs.textContent="Complete security verification first.";ready();return;}
+     if(!challengeToken){rs.textContent="Complete security verification first.";ready();return;}
      busy=true;ready();rs.textContent="Creating your free account…";
      try{
-      const payload={displayName:by("beta-name").value,adultConfirmed:true,acceptedTerms:true,termsVersion:beta.termsVersion,...(beta.passwordAuthEnabled?{email:by("beta-email").value.trim(),password:passwordPair("beta"),emailCode:by("beta-email-code").value.trim().toLowerCase()}:{challengeToken})};
-      const r=await api("auth/register",payload,false);
-      created=true;challengeToken="";if(r.accessKey)showKey(r.accessKey);setToken(r.sessionToken);for(const id of ["beta-password","beta-confirm","beta-email-code"])by(id).value="";by("beta-registration").hidden=true;await afterLogin();if(r.accessKey)by("beta-key-panel").scrollIntoView({block:"start"});else by("profile-fields").scrollIntoView({block:"start"});
-     }catch(e){if(created){setStatus(beta.passwordAuthEnabled?"Account created. Sign in with your email and password if the community does not load.":"Account created. Save your private access key before leaving this page. If the community does not load, sign in with that key.");return;}
-      if(beta.passwordAuthEnabled){rs.textContent=e.status===409?"Registration unavailable. If you already registered, sign in or reset your password.":e.status===400?"Check your name, consent, password and email verification code.":e.status?"Registration could not be confirmed. Sign in before creating another account.":e.message;return;}
+      const r=await api("auth/register",{displayName:by("beta-name").value,adultConfirmed:true,acceptedTerms:true,termsVersion:beta.termsVersion,challengeToken},false);
+      created=true;challengeToken="";showKey(r.accessKey);setToken(r.sessionToken);by("beta-registration").hidden=true;await afterLogin();by("beta-key-panel").scrollIntoView({block:"start"});
+     }catch(e){if(created){setStatus("Account created. Save your private access key before leaving this page. If the community does not load, sign in with that key.");return;}
       rs.textContent=e.status===403?"Security verification was not accepted by the server. Open this page directly in Chrome or Safari (not Messenger or Facebook), complete the new check, and try again.":e.status===409?"All founding spots are currently filled. Existing members can still sign in.":e.status===503?"Registration is temporarily unavailable. Please try again later.":e.status===400?"Registration details were not accepted. Check your name and confirmations.":"Could not confirm registration. If an access key appeared, save it and sign in instead of creating another account. Otherwise contact brua1@brua1.com if this continues.";
       resetChallenge();
      }finally{busy=false;ready();}

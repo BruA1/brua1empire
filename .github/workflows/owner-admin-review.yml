@@ -28,6 +28,6 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/owner-admin.test.mjs
-      - run: python3 -m py_compile scripts/activate-owner-admin.py scripts/os-boss-review.py
+      - run: python3 -m py_compile scripts/activate-owner-admin.py scripts/os-boss-review.py workers/brua1-owner-admin/activate-agent-gateway.py
       - name: Test Boss approval policy without credentials or network
         run: python3 scripts/os-boss-review.py --self-test

@@ -5,9 +5,15 @@ on:
     paths:
       - '.github/workflows/activate-owner-admin.yml'
       - 'scripts/activate-owner-admin.py'
+      - 'scripts/os-boss-review.py'
       - 'workers/brua1-owner-admin/**'
       - 'tests/owner-admin.test.mjs'
   workflow_dispatch:
+    inputs:
+      retry_gateway:
+        description: Retry private gateway QA on the exact main revision
+        type: boolean
+        default: false
 permissions:
   contents: read
   pull-requests: read
@@ -41,6 +47,8 @@ jobs:
         run: node --test tests/owner-admin.test.mjs
       - name: Test approval policy
         run: python3 scripts/os-boss-review.py --self-test
+      - name: Validate isolated gateway release script
+        run: python3 -m py_compile workers/brua1-owner-admin/activate-agent-gateway.py
   release-authorization:
     needs: verify
     if: needs.verify.outputs.protected_backend == 'true'
@@ -56,11 +64,12 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && needs.verify.result == 'success' && ((needs.verify.outputs.protected_backend == 'true' && needs.release-authorization.result == 'success') || (needs.verify.outputs.protected_backend == 'false' && needs.release-authorization.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: website-production
-    timeout-minutes: 12
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -71,3 +80,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_API_TOKEN }}
         run: python3 scripts/activate-owner-admin.py
+      - name: Stage isolated agent gateway (one-time release)
+        if: github.event_name == 'push' || inputs.retry_gateway == true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+        run: |
+          if [ "${{ inputs.retry_gateway }}" = "true" ] || git diff --name-only HEAD^1 HEAD | grep -Fxq 'workers/brua1-owner-admin/activate-agent-gateway.py'; then
+            python3 workers/brua1-owner-admin/activate-agent-gateway.py
+          else
+            echo 'Gateway staging not requested in this revision.'
+          fi
