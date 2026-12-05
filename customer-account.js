@@ -4,7 +4,32 @@
  function ready(){submit.disabled=busy||!proof;send.disabled=busy||!proof;}
  function resetChallenge(){proof="";if(widget!==null)window.turnstile.reset(widget);ready();}
  function setMode(next){if(busy)return;mode=next;const signup=mode==="signup",link=mode==="link",code=mode!=="login";d("legacy-wrap").hidden=!link;d("legacy-key").required=link;d("legacy-key").value="";d("form-title").textContent=signup?"Create account":link?"Link existing membership":code?"Reset password":"Sign in";submit.textContent=signup?"Create account":link?"Link membership":code?"Save new password":"Sign in";d("name-wrap").hidden=!signup;d("display-name").required=signup;d("code-wrap").hidden=!code;d("email-code").required=code;d("confirm-wrap").hidden=!code;d("confirm-password").required=code;d("terms-wrap").hidden=!(signup||link);d("terms").required=signup||link;d("password").autocomplete=code?"new-password":"current-password";d("password").value="";d("confirm-password").value="";d("email-code").value="";d("terms").checked=false;status.textContent="";resetChallenge();}
- async function showAccount(){const x=await call("me");d("customer-name").textContent=x.customer.displayName;d("customer-email").textContent=x.customer.email;d("entry").hidden=true;d("dashboard").hidden=false;d("availability").textContent="Signed in securely.";form.reset();return true;}
+ async function showAccount(){const x=await call("me");d("customer-name").textContent=x.customer.displayName;d("customer-email").textContent=x.customer.email;d("entry").hidden=true;d("dashboard").hidden=false;d("availability").textContent="Signed in securely.";form.reset();await loadLibrary();return true;}
+ const orderKey="brua1-stripe-order-v1";
+ let libraryBusy=false;
+ async function commerce(action,body){if(location.origin!=="https://brua1.com")throw Error("Preview only");const r=await fetch("/api/stripe-product/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json","X-BruA1-Request":"1"},body:JSON.stringify(body)});if(!r.ok)throw Error("Order service unavailable");return r;}
+ async function download(action,order,format){const r=await commerce(action,{id:order.id,...(format?{format}:{})});const type=action==="document"?"text/plain":format==="mp3"?"audio/mpeg":"audio/wav";if(!r.headers.get("Content-Type")?.startsWith(type))throw Error("Unexpected file");const blob=await r.blob();if(!blob.size)throw Error("Empty file");const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="BruA1_"+order.productId+(format?"."+format:"_License.txt");document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+ async function loadLibrary(){
+ if(libraryBusy)return;libraryBusy=true;const list=d("purchase-library"),status=d("library-status");list.replaceChildren();status.textContent="Checking your purchases…";
+ try{
+ const returned=new URLSearchParams(location.search).get("order");
+ if(returned&&/^[a-f0-9-]{36}$/.test(returned)){try{await commerce("verify",{id:returned});}catch{}history.replaceState(null,"",location.pathname);}
+ const data=await (await commerce("library",{})).json();if(!Array.isArray(data.orders))throw Error("Invalid orders");
+ const pending=JSON.parse(sessionStorage.getItem(orderKey)||"null");
+ if(pending&&data.orders.some(o=>o.id===pending.id&&["PAID","REVOKED"].includes(o.status)))sessionStorage.removeItem(orderKey);
+ status.textContent=data.orders.length?"Your purchase history. Downloads require current payment verification.":"No purchases yet.";
+ for(const o of data.orders){
+ if(!/^[a-f0-9-]{36}$/.test(o.id)||!/^BRUA1-INS-\d{4}$/.test(o.productId)||!["basic","premium","unlimited"].includes(o.tier))continue;
+ const card=document.createElement("article");card.className="purchase-card";const title=document.createElement("h4");title.textContent=o.title+" · "+o.tier;const detail=document.createElement("p");detail.textContent="$"+((o.total??o.subtotal)/100).toFixed(2)+" USD · "+o.status;const ref=document.createElement("small");ref.textContent="Order "+o.id;card.append(title,detail,ref,document.createElement("br"));
+ const button=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.addEventListener("click",async()=>{b.disabled=true;try{await fn();}catch{status.textContent="Order or download unavailable. Do not pay again if charged. Contact brua1@brua1.com.";}finally{b.disabled=false;}});card.append(b);};
+ if(o.status==="PAID"&&o.licenseReady){button("Download license",()=>download("document",o));button("Download MP3",()=>download("audio",o,"mp3"));if(o.tier!=="basic")button("Download WAV",()=>download("audio",o,"wav"));}
+ else if(["PENDING","PAID","CREATING"].includes(o.status))button("Verify existing payment",async()=>{await commerce("verify",{id:o.id});await loadLibrary();});
+ if(["ACCEPTED","CREATING","PENDING"].includes(o.status))button("Resume checkout",async()=>{const x=await(await commerce("begin",{id:o.id})).json();const u=new URL(x.url);if(x.orderId!==o.id||u.origin!=="https://checkout.stripe.com"||!u.pathname.startsWith("/c/pay/")||u.username||u.password)throw Error("Invalid checkout");location.assign(u.href);});
+ list.append(card);
+ }
+ }catch{status.textContent="Online purchasing is not open yet. You can still browse instrumentals and request licensing.";}finally{libraryBusy=false;}
+ }
+ d("refresh-library").addEventListener("click",loadLibrary);
  function loadChallenge(){return new Promise((resolve,reject)=>{const s=document.createElement("script");s.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";s.async=true;s.onload=resolve;s.onerror=reject;document.head.append(s);});}
  document.querySelectorAll("[data-mode]").forEach(b=>b.addEventListener("click",()=>setMode(b.dataset.mode)));
  send.addEventListener("click",async()=>{if(busy||!proof||mode==="login"||!d("email").reportValidity()||(mode==="link"&&!d("legacy-key").reportValidity()))return;busy=true;ready();status.textContent="Requesting code…";try{await call("email-code",{email:d("email").value,purpose:mode==="signup"?"signup":mode==="link"?"upgrade":"reset",...(mode==="link"?{accessKey:d("legacy-key").value.trim().toLowerCase()}:{}),challengeToken:proof});status.textContent="If eligible, check your email for a code. Complete a fresh security check before continuing.";}catch(e){status.textContent=e.message;}finally{busy=false;resetChallenge();}});
