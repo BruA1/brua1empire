@@ -11,7 +11,7 @@ assert.equal(data.trackCount, data.tracks.length, "Catalog track count mismatch"
 assert.equal(data.checkoutEnabled, false, "Public checkout must remain disabled until separate launch approval");
 assert(page.includes('fetch("catalog/instrumentals.json"'), "Storefront must load the JSON catalog");
 assert(page.includes('licensing_inquiry_only'), "Storefront must require inquiry-only listings");
-assert(page.includes("PayPal checkout coming soon"), "Live checkout must not be implied");
+assert(page.includes("Stripe checkout coming soon")&&page.includes('id="stripePurchase" class="stripe-preview" type="button" disabled'), "Live checkout must not be implied");
 
 for (const track of data.tracks) {
   assert.equal(typeof track.title, "string");

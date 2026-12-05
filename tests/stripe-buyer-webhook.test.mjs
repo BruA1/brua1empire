@@ -1,0 +1,21 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHmac} from "node:crypto";
+import {buyerWebhook} from "../workers/brua1-stripe-sandbox/buyer-webhook.mjs";
+test("buyer webhook verifies exact signed bytes with separate test secret and rejects live, stale and forged events",async()=>{
+ const now=1796487211,secret="whsec_fixture_buyer",legacy="whsec_fixture_legacy",env={LIVE_CHECKOUT_ENABLED:"false",STRIPE_BUYER_WEBHOOK_SECRET:secret,STRIPE_WEBHOOK_SECRET:legacy};let calls=0;
+ const dispatch=async(e)=>{calls++;return Response.json({id:e.id});};
+ const raw=JSON.stringify({id:"evt_fixture",livemode:false,type:"checkout.session.completed"});
+ const signed=(body=raw,key=secret,t=now)=>"t="+t+",v1="+createHmac("sha256",key).update(t+"."+body).digest("hex");
+ const invoke=(body=raw,signature=signed(),over={},path="/stripe/buyer-webhook")=>buyerWebhook(new Request("https://example.invalid"+path,{method:"POST",headers:{"stripe-signature":signature},body}),{...env,...over},{now,dispatch});
+ assert.equal((await invoke()).status,200);
+ assert.equal((await invoke(raw,signed(raw,legacy))).status,400);
+ assert.equal((await invoke(raw+" ")).status,400);
+ assert.equal((await invoke(raw,signed(raw,secret,now-301))).status,400);
+ assert.equal((await invoke(raw,signed(),{LIVE_CHECKOUT_ENABLED:"true"})).status,503);
+ assert.equal((await invoke(raw,signed(),{STRIPE_BUYER_WEBHOOK_SECRET:undefined})).status,503);
+ assert.equal(await invoke(raw,signed(),{},"/stripe/webhook"),null);
+ const live=JSON.stringify({id:"evt_live",livemode:true});assert.equal((await invoke(live,signed(live))).status,400);
+ assert.equal((await invoke("x".repeat(1048577),signed("x".repeat(1048577)))).status,413);
+ assert.equal(calls,1);
+});

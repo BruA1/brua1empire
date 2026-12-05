@@ -1,0 +1,9 @@
+# CEO directive — Stripe only, December 5, 2026
+
+Stripe is the sole authorized payment processor for BruA1.com, including future music licensing, services and community billing. All settlement proceeds must go to the dedicated BruA1 LLC business bank account. Actual Stripe payout routing and merchant identity require verification before release; no bank details in source or shared logs.
+
+PayPal checkout, provisioning, payment testing, recurring subscriptions, reconciliation and related launch requirements are retired. No new PayPal integration or external provider activation. Production PayPal commerce and network subscription ledgers showed zero orders/licenses/subscriptions at retirement; 13 community memberships are preserved. Historical records, migrations, tests and encrypted credentials are not evidence of current approval. They remain archived or isolated until dependencies are safely removed and any external liabilities reviewed. Do not delete customer records or external account history.
+
+All production payment/issuance/delivery gates remain false. Legacy reconciliation and webhook intake flags switched false in Cloudflare. Retired worker schedule removed from target source configuration; active trigger cleanup must be verified separately. Old internal provider probe/provision routes and secrets must be removed from active runtime in the reviewed replacement; no reactivation. Existing public site, verified accounts, quote intake and isolated Stripe sandbox remain unchanged.
+
+Current launch authority: Stripe-specific gate and commercial release status dated Dec 5, with immutable terms, product-specific rights/QA, private storage, receipts, tax and local occupational license verification. A prior PayPal-era approval does not satisfy these. No new spending, actual charges or real master delivery until approved release.
