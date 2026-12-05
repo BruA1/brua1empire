@@ -18,6 +18,10 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"bot"})).status,403);
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"})).status,200);
  assert.equal(sent[0].from,"accounts@notify.brua1.com");const emailCode=sent[0].text.match(/[a-f0-9]{64}/)[0];
+ // Two independently issued codes for the same normalized email must not create two identities.
+ assert.equal((await call("email-code",{email:"  CUSTOMER@EXAMPLE.INVALID  ",purpose:"signup",challengeToken:"human"})).status,200);
+ const duplicateCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
+ assert.notEqual(duplicateCode,emailCode);
  const communityProof=await passwordRegister(adapter,{...data,emailCode,termsVersion:"BRUA1-FOUNDING-BETA-V2",adultConfirmed:true},opts.now);assert.equal(communityProof.status,400);
  // Provider outages must never bypass password screening or consume verification proof.
  const unavailable=await call("register",{...data,emailCode},"",{},{},{screen:async()=>{throw Error("fixture provider failure")}});
@@ -31,6 +35,17 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal(db.prepare("SELECT COUNT(*) n FROM network_memberships").get().n,0);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM customer_account_consents").get().n,1);
  assert.equal((await call("register",{...data,emailCode})).status,400);
+ const duplicate=await call("register",{...data,email:"  CUSTOMER@EXAMPLE.INVALID  ",emailCode:duplicateCode});
+ assert.equal(duplicate.status,409);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_members").get().n,1);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_password_accounts").get().n,1);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM customer_account_consents").get().n,1);
+ assert.equal(db.prepare("SELECT email FROM network_password_accounts").get().email,email);
+ db.prepare("INSERT INTO network_members(id,display_name,status,created_at) VALUES('duplicate-fixture','Duplicate fixture','ACTIVE',?)").run(opts.now);
+ const insert=db.prepare("INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) VALUES('duplicate-fixture',?,?,?,?,?)");
+ for(const variant of ["CUSTOMER@EXAMPLE.INVALID"," customer@example.invalid ","customer@example.invalid"])assert.throws(()=>insert.run(variant,"a".repeat(64),"b".repeat(32),opts.now,opts.now),/constraint/i);
+ db.prepare("DELETE FROM network_members WHERE id='duplicate-fixture'").run();
+
  assert.equal((await call("me")).status,401);assert.equal((await call("me",undefined,c)).status,200);
  assert.equal((await call("me",undefined,c,{Authorization:"Bearer fixture"})).status,403);
  assert.equal((await call("logout",{},c,{"X-BruA1-Request":"0"})).status,403);

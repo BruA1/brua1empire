@@ -1,7 +1,7 @@
 -- Additive migration for the community database only. Never merge or delete legacy accounts.
 CREATE TABLE IF NOT EXISTS network_password_accounts(
  member_id TEXT PRIMARY KEY REFERENCES network_members(id),
- email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ email TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK(email COLLATE BINARY = lower(trim(email))),
  password_hash TEXT NOT NULL CHECK(length(password_hash)=64),
  salt TEXT NOT NULL CHECK(length(salt)=32),
  verified_at INTEGER NOT NULL,
