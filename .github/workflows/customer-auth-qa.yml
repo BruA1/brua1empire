@@ -3,7 +3,8 @@ on:
   pull_request:
     paths:
       - 'workers/brua1-music-network/**'
-      - 'tests/customer-auth.test.mjs'
+      - 'tests/customer-auth*.mjs'
+      - 'tests/fixtures/customer-auth-runtime.mjs'
       - 'customer-account.html'
       - 'customer-account.js'
       - '.github/workflows/customer-auth-qa.yml'
@@ -19,3 +20,6 @@ jobs:
           node-version: '22'
       - run: node --check customer-account.js
       - run: node --test tests/customer-auth.test.mjs
+
+      - run: npm install --no-save --package-lock=false miniflare@4.20260730.0
+      - run: node --test tests/customer-auth-runtime.test.mjs
