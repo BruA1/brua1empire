@@ -50,6 +50,8 @@ jobs:
           node --check workers/brua1-checkout-production/index.mjs
           node --check workers/brua1-licensed-delivery/index.mjs
           node --check workers/brua1-checkout-sandbox/index.mjs
+      - name: Install pinned local-only Worker runtime for account integration tests
+        run: npm install --no-save --package-lock=false miniflare@4.20260730.0
       - name: All isolated payment, catalog, license, refund, webhook and protected-delivery tests
         run: node --test tests/*.test.mjs
       - name: Prepare 36 disabled products in isolated in-memory SQLite
