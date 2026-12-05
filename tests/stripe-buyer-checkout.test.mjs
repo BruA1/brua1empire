@@ -76,7 +76,7 @@ test("Premium and Unlimited grant MP3 and valid WAV only to the paid owner, and 
  session.payment_status="paid";
  const event={id:"evt_"+tier,livemode:false,type:"checkout.session.completed",data:{object:{object:"checkout.session",id:session.id,livemode:false,metadata:session.metadata}}};
  assert.equal((await buyerVerifiedEvent(event,env,{stripe,now})).status,200);
- assert.deepEqual((await (await call("reconcile",{id})).json()).formats,["mp3","wav"]);
+ const summary=await (await call("reconcile",{id})).json();assert.deepEqual(summary.formats,["mp3","wav"]);assert.equal(summary.tier,tier);assert.equal(summary.total,subtotal);
  assert.equal((await call("audio",{id,format:"wav"},other)).status,403);
  assert.equal((await call("audio",{id,format:"flac"})).status,403);
  const mp3=await call("audio",{id,format:"mp3"});assert.equal(mp3.status,200);assert.equal(mp3.headers.get("content-type"),"audio/mpeg");

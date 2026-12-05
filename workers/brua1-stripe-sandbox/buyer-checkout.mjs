@@ -113,6 +113,6 @@ export async function buyerTestCheckout(req,env,{now=Math.floor(Date.now()/1000)
    const text=["BRUA1 LLC — TEST ONLY / NO RIGHTS GRANTED","Order: "+o.id,"Tier: "+o.tier,"Verified test payment: "+(s.amount_total/100).toFixed(2)+" USD","Agreement hash: "+o.terms_hash,"Accepted UTC: "+new Date(o.accepted_at*1000).toISOString(),o.terms_text].join("\n");
    return new Response(text,{headers:{"Cache-Control":"no-store","Content-Type":"text/plain; charset=utf-8","Content-Disposition":"attachment; filename=BRUA1-SYNTHETIC-TEST-LICENSE.txt","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
   }
-  return reply(200,{orderId:o.id,status:"PAID_TEST",testOnly:true,fulfillment:false,formats:o.tier==="basic"?["mp3"]:["mp3","wav"]});
+  return reply(200,{orderId:o.id,status:"PAID_TEST",tier:o.tier,subtotal:o.subtotal,total:s.amount_total,testOnly:true,fulfillment:false,formats:o.tier==="basic"?["mp3"]:["mp3","wav"]});
  }catch(e){const ref=e instanceof StripeTestError?e.reference:"CHECKOUT-BACKEND";return reply(503,{error:"Test checkout unavailable ("+ref+")",reference:ref});}
 }
