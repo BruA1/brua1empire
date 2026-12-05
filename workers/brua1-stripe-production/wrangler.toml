@@ -1,0 +1,12 @@
+name = "brua1-stripe-production"
+main = "index.mjs"
+compatibility_date = "2026-11-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+[vars]
+CHECKOUT_ROUTES_ENABLED = "false"
+LIVE_CHECKOUT_ENABLED = "false"
+LICENSE_ISSUANCE_ENABLED = "false"
+REAL_AUDIO_DELIVERY_ENABLED = "false"
+# No live secrets, D1, R2, or routes in source config; independently authorized locked route deployment.

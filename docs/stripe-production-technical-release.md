@@ -1,0 +1,3 @@
+# Locked production Stripe backend — December 5, 2026
+
+CEO approved technical deployment; final licensing, rights, tax and business payout verification deferred until local business license is obtained. No actual customer payments, binding licenses or original master delivery until all commercial release requirements pass. Dedicated Stripe Worker only. No PayPal credentials or routines. Initial locked deployment has no provider secret, database or private master binding. The hard-coded lock requires a later reviewed revision to activate. The route/API tests use synthetic fixtures only. Public accounts, listening previews and quote intake remain independent.
