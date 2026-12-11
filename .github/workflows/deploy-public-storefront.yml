@@ -5,6 +5,9 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "analytics.js"
+      - "analytics.css"
+      - "scripts/validate-analytics.mjs"
       - "video-sitemap.xml"
       - "scripts/validate-video-sitemap.py"
       - "88cfb59bf888478bbd85362c55eec40f.txt"
@@ -69,6 +72,9 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "analytics.js"
+      - "analytics.css"
+      - "scripts/validate-analytics.mjs"
       - "video-sitemap.xml"
       - "scripts/validate-video-sitemap.py"
       - "88cfb59bf888478bbd85362c55eec40f.txt"
@@ -152,6 +158,7 @@ jobs:
           node scripts/check-public-previews.mjs
           node --test tests/music-network.test.mjs
           node scripts/validate-search-foundation.mjs
+          node scripts/validate-analytics.mjs
           node scripts/validate-video-lessons.mjs --external
           python3 scripts/validate-video-sitemap.py
           node scripts/notify-indexnow.mjs --check
@@ -246,6 +253,9 @@ jobs:
 
       - name: Verify live video sitemap and crawler discovery
         run: python3 scripts/validate-video-sitemap.py --live
+
+      - name: Verify live consent-gated analytics assets
+        run: node scripts/validate-analytics.mjs --live
 
       - name: Notify IndexNow after successful public deployment
         env:
