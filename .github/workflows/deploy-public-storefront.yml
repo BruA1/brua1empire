@@ -5,6 +5,8 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "88cfb59bf888478bbd85362c55eec40f.txt"
+      - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
       - "founding-members.html"
       - "founding-members.css"
@@ -43,6 +45,8 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "88cfb59bf888478bbd85362c55eec40f.txt"
+      - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
       - "founding-members.html"
       - "founding-members.css"
@@ -100,6 +104,7 @@ jobs:
           node scripts/check-public-previews.mjs
           node --test tests/music-network.test.mjs
           node scripts/validate-search-foundation.mjs
+          node scripts/notify-indexnow.mjs --check
           node --check resources.js
           node --check founding-members.js
       - name: Verify Cloudflare static assets are allowlisted, no private master keys
@@ -130,6 +135,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -175,3 +181,9 @@ jobs:
             curl --fail --silent --show-error --retry 3 "https://brua1.com$path" -o /tmp/brua1-share-page
             grep -Fq '<meta property="og:image" content="https://brua1.com/assets/brua1-website-banner-2026.jpg">' /tmp/brua1-share-page
           done
+
+      - name: Notify IndexNow after successful public deployment
+        env:
+          INDEXNOW_EVENT: ${{ github.event_name }}
+          INDEXNOW_BEFORE: ${{ github.event.before }}
+        run: node scripts/notify-indexnow.mjs
