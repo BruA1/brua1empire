@@ -55,4 +55,169 @@
       <video:publication_date>2017-01-11T22:37:46Z</video:publication_date>
     </video:video>
   </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-detune-saw</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/1_UCLBXpceU/default.jpg</video:thumbnail_loc>
+      <video:title>Thin Synth? Detune 3 Saws in FL Studio's 3x Osc</video:title>
+      <video:description>Set three oscillators to saw waves in 3x Osc, slightly detune two of them and listen for a thicker synth tone.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/1_UCLBXpceU</video:player_loc>
+      <video:duration>35</video:duration>
+      <video:publication_date>2026-11-24T22:03:29Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-dorian-mode</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/vhM-sW53MLo/default.jpg</video:thumbnail_loc>
+      <video:title>Dorian Mode: The Minor Scale With a Twist | BruA1 #Shorts</video:title>
+      <video:description>Learn how the raised sixth distinguishes Dorian from natural minor and use it in a short melody.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/vhM-sW53MLo</video:player_loc>
+      <video:duration>54</video:duration>
+      <video:publication_date>2026-11-21T13:27:00Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-gain-staging</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/eQmnTovctPQ/default.jpg</video:thumbnail_loc>
+      <video:title>Is Your Master Clipping? Gain Staging in FL Studio</video:title>
+      <video:description>Learn to control source levels, preserve headroom and avoid clipping when exporting a mix.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/eQmnTovctPQ</video:player_loc>
+      <video:duration>52</video:duration>
+      <video:publication_date>2026-11-16T18:03:22Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-sus2-sus4-chords</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/QziOahemSdE/default.jpg</video:thumbnail_loc>
+      <video:title>Sus2 vs Sus4 Chords in FL Studio | BruA1 #Shorts</video:title>
+      <video:description>Compare suspended second and fourth chords and explore how replacing a third changes harmonic tension.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/QziOahemSdE</video:player_loc>
+      <video:duration>54</video:duration>
+      <video:publication_date>2026-11-20T14:08:51Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-guitar-hammer-ons-pull-offs</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/j4IWR_6KVvQ/default.jpg</video:thumbnail_loc>
+      <video:title>Hammer-Ons and Pull-Offs: Smoother Guitar Lines With One Pick</video:title>
+      <video:description>Practice smooth guitar lines with hammer-ons and pull-offs instead of picking every note.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/j4IWR_6KVvQ</video:player_loc>
+      <video:duration>28</video:duration>
+      <video:publication_date>2026-11-25T22:02:52Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-reverse-cymbal</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/dfcBpmY-Xcw/default.jpg</video:thumbnail_loc>
+      <video:title>Reverse Cymbal Swell in FL Studio: Build Tension Into Your Drop</video:title>
+      <video:description>Reverse a cymbal sample and place its swell before a drop to create tension.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/dfcBpmY-Xcw</video:player_loc>
+      <video:duration>28</video:duration>
+      <video:publication_date>2026-11-26T13:06:01Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-seventh-chords</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/SNli4HFGF_g/default.jpg</video:thumbnail_loc>
+      <video:title>Major 7 vs Dominant 7 vs Minor 7 Chords | BruA1 #Shorts</video:title>
+      <video:description>Compare the intervals and sounds of major, dominant and minor seventh chords.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/SNli4HFGF_g</video:player_loc>
+      <video:duration>41</video:duration>
+      <video:publication_date>2026-11-22T18:06:35Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-808-glide</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/ByjQ8pQedFg/default.jpg</video:thumbnail_loc>
+      <video:title>808 Glide in FL Studio: Mono + Overlapping Notes</video:title>
+      <video:description>Explore overlapping notes and portamento on supported FL Studio instruments to create smooth 808 pitch transitions.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/ByjQ8pQedFg</video:player_loc>
+      <video:duration>29</video:duration>
+      <video:publication_date>2026-11-25T18:05:56Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-quantize-groove</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/sP1ZytFaPzI/default.jpg</video:thumbnail_loc>
+      <video:title>FL Studio Quantize Without Losing the Groove | BruA1 #Shorts</video:title>
+      <video:description>Compare quantization approaches for correcting MIDI timing while retaining a musical feel.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/sP1ZytFaPzI</video:player_loc>
+      <video:duration>53</video:duration>
+      <video:publication_date>2026-11-20T18:06:45Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-minor-pentatonic-melodies</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/2K9W7uDQWSU/default.jpg</video:thumbnail_loc>
+      <video:title>Write Melodies With the Minor Pentatonic Scale | BruA1 #Shorts</video:title>
+      <video:description>Use five notes of the minor pentatonic scale to create focused, memorable melodies.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/2K9W7uDQWSU</video:player_loc>
+      <video:duration>41</video:duration>
+      <video:publication_date>2026-11-23T13:05:18Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-mixer-routing</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/fzwkIGkUyPA/default.jpg</video:thumbnail_loc>
+      <video:title>FL Studio Routing Tutorial | Cleaner Mixes with Ctrl + L #Shorts</video:title>
+      <video:description>Organize instruments and drums in the mixer using FL Studio routing and clear track labels.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/fzwkIGkUyPA</video:player_loc>
+      <video:duration>34</video:duration>
+      <video:publication_date>2026-11-18T20:31:33Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-delay-bpm</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/WI4M3PoZobM/default.jpg</video:thumbnail_loc>
+      <video:title>Calculate Delay Time From BPM in FL Studio | BruA1 #Shorts</video:title>
+      <video:description>Calculate tempo-synced delay times and compare quarter-note, eighth-note and dotted-eighth repeats.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/WI4M3PoZobM</video:player_loc>
+      <video:duration>51</video:duration>
+      <video:publication_date>2026-11-20T22:03:36Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-guitar-power-chords</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/zvxCQxNYH3s/default.jpg</video:thumbnail_loc>
+      <video:title>Power Chords in 40 Seconds: The Two-Finger Rock Sound #Shorts</video:title>
+      <video:description>Learn a movable power-chord shape and why it sounds neither major nor minor.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/zvxCQxNYH3s</video:player_loc>
+      <video:duration>44</video:duration>
+      <video:publication_date>2026-12-03T18:07:37Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-automation-clips</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/qXFrxTHaCLw/default.jpg</video:thumbnail_loc>
+      <video:title>Automation Clips in FL Studio | BruA1 #Shorts</video:title>
+      <video:description>Use automation clips to control changes and build movement over the course of an arrangement.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/qXFrxTHaCLw</video:player_loc>
+      <video:duration>33</video:duration>
+      <video:publication_date>2026-11-22T13:05:27Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-chord-stamp</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/fxEFEnbTJjM/default.jpg</video:thumbnail_loc>
+      <video:title>FL Studio Chord Stamp: Full Chords in One Click #Shorts</video:title>
+      <video:description>Create complete chord shapes quickly with the Piano roll Stamp tool and edit them into a progression.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/fxEFEnbTJjM</video:player_loc>
+      <video:duration>26</video:duration>
+      <video:publication_date>2026-12-04T17:09:49Z</video:publication_date>
+    </video:video>
+  </url>
 </urlset>
