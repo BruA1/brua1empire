@@ -5,6 +5,8 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "video-sitemap.xml"
+      - "scripts/validate-video-sitemap.py"
       - "88cfb59bf888478bbd85362c55eec40f.txt"
       - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
@@ -52,6 +54,8 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "video-sitemap.xml"
+      - "scripts/validate-video-sitemap.py"
       - "88cfb59bf888478bbd85362c55eec40f.txt"
       - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
@@ -119,6 +123,7 @@ jobs:
           node --test tests/music-network.test.mjs
           node scripts/validate-search-foundation.mjs
           node scripts/validate-video-lessons.mjs --external
+          python3 scripts/validate-video-sitemap.py
           node scripts/notify-indexnow.mjs --check
           node --check resources.js
           node --check founding-members.js
@@ -208,6 +213,9 @@ jobs:
 
       - name: Verify live educational watch pages
         run: node scripts/validate-video-lessons.mjs --live
+
+      - name: Verify live video sitemap and crawler discovery
+        run: python3 scripts/validate-video-sitemap.py --live
 
       - name: Notify IndexNow after successful public deployment
         env:
