@@ -2,3 +2,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://brua1.com/sitemap.xml
+Sitemap: https://brua1.com/video-sitemap.xml

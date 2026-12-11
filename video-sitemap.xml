@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+  <url>
+    <loc>https://brua1.com/lesson-guitar-i-iv-v-chords</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/UaLkwHseeao/default.jpg</video:thumbnail_loc>
+      <video:title>Three Chords, Endless Songs: The I–IV–V Progression (Beginner Guitar Lesson)</video:title>
+      <video:description>Learn how the I, IV and V chords work in major keys, play G, C and D, and practice finding the progression in A major.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/UaLkwHseeao</video:player_loc>
+      <video:duration>315</video:duration>
+      <video:publication_date>2026-11-29T15:04:42Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-guitar-rhythm-counting</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/zAVKYqDDY-w/default.jpg</video:thumbnail_loc>
+      <video:title>Rhythm and Counting: Feel the Beat Before You Play Fast (Beginner Guitar Lesson)</video:title>
+      <video:description>Practice steady pulse, quarter notes, eighth notes, half notes and rests with this five-minute beginner guitar lesson.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/zAVKYqDDY-w</video:player_loc>
+      <video:duration>301</video:duration>
+      <video:publication_date>2026-11-28T18:33:13Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-guitar-standard-tuning</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/KKwn0nNx8NU/default.jpg</video:thumbnail_loc>
+      <video:title>Why Guitar Is Tuned in Fourths: The Fifth-Fret Trick (Beginner Guitar Theory)</video:title>
+      <video:description>Understand E–A–D–G–B–E guitar tuning, perfect fourths, the G-to-B exception and how to compare adjacent strings by ear.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/KKwn0nNx8NU</video:player_loc>
+      <video:duration>285</video:duration>
+      <video:publication_date>2026-12-01T15:07:04Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-3d-sound</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/7vuhaQqWatU/default.jpg</video:thumbnail_loc>
+      <video:title>How to Create 3D Sound in FL Studio | EQ, Reverb &amp; Stereo Mixing</video:title>
+      <video:description>Explore EQ, reverb, delay, panning and stereo positioning for depth and movement in an original BruA1 FL Studio mixing tutorial.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/7vuhaQqWatU</video:player_loc>
+      <video:duration>563</video:duration>
+      <video:publication_date>2017-07-11T02:21:19Z</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://brua1.com/lesson-fl-studio-808-bass</loc>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/4176CFd_Gz0/default.jpg</video:thumbnail_loc>
+      <video:title>How to Make Hard-Hitting 808 Bass in FL Studio | 3xOsc Tutorial</video:title>
+      <video:description>Learn oscillator-based 808 bass sound design using FL Studio’s stock 3x Osc synthesizer for hip-hop and trap production.</video:description>
+      <video:player_loc>https://www.youtube-nocookie.com/embed/4176CFd_Gz0</video:player_loc>
+      <video:duration>418</video:duration>
+      <video:publication_date>2017-01-11T22:37:46Z</video:publication_date>
+    </video:video>
+  </url>
+</urlset>
