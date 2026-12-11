@@ -9,6 +9,12 @@ on:
       - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
       - "assets/brua1-favicon.png"
+      - "lesson-guitar-i-iv-v-chords.html"
+      - "lesson-guitar-rhythm-counting.html"
+      - "lesson-guitar-standard-tuning.html"
+      - "lesson-fl-studio-3d-sound.html"
+      - "lesson-fl-studio-808-bass.html"
+      - "scripts/validate-video-lessons.mjs"
       - "founding-members.html"
       - "founding-members.css"
       - "founding-members.js"
@@ -50,6 +56,12 @@ on:
       - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
       - "assets/brua1-favicon.png"
+      - "lesson-guitar-i-iv-v-chords.html"
+      - "lesson-guitar-rhythm-counting.html"
+      - "lesson-guitar-standard-tuning.html"
+      - "lesson-fl-studio-3d-sound.html"
+      - "lesson-fl-studio-808-bass.html"
+      - "scripts/validate-video-lessons.mjs"
       - "founding-members.html"
       - "founding-members.css"
       - "founding-members.js"
@@ -106,6 +118,7 @@ jobs:
           node scripts/check-public-previews.mjs
           node --test tests/music-network.test.mjs
           node scripts/validate-search-foundation.mjs
+          node scripts/validate-video-lessons.mjs --external
           node scripts/notify-indexnow.mjs --check
           node --check resources.js
           node --check founding-members.js
@@ -164,11 +177,11 @@ jobs:
           import xml.etree.ElementTree as ET
           root=ET.parse('/tmp/brua1-sitemap.xml').getroot()
           urls=[e.text for e in root.findall('.//{http://www.sitemaps.org/schemas/sitemap/0.9}loc')]
-          assert urls==['https://brua1.com/','https://brua1.com/instrumentals','https://brua1.com/learning-center','https://brua1.com/music-network','https://brua1.com/fl-studio-resources','https://brua1.com/fl-studio-shortcuts','https://brua1.com/fl-studio-beginners-guide','https://brua1.com/fl-studio-mixing-guide','https://brua1.com/founding-members','https://brua1.com/books','https://brua1.com/shop','https://brua1.com/services']
+          assert urls==['https://brua1.com/','https://brua1.com/instrumentals','https://brua1.com/learning-center','https://brua1.com/music-network','https://brua1.com/fl-studio-resources','https://brua1.com/fl-studio-shortcuts','https://brua1.com/fl-studio-beginners-guide','https://brua1.com/fl-studio-mixing-guide','https://brua1.com/founding-members','https://brua1.com/books','https://brua1.com/shop','https://brua1.com/services','https://brua1.com/lesson-guitar-i-iv-v-chords','https://brua1.com/lesson-guitar-rhythm-counting','https://brua1.com/lesson-guitar-standard-tuning','https://brua1.com/lesson-fl-studio-3d-sound','https://brua1.com/lesson-fl-studio-808-bass']
           assert 'Sitemap: https://brua1.com/sitemap.xml' in open('/tmp/brua1-robots.txt').read()
           print('Verified live sitemap and robots.txt')
           PY
-          for path in / /instrumentals /learning-center /music-network /fl-studio-resources /fl-studio-shortcuts /fl-studio-beginners-guide /fl-studio-mixing-guide /founding-members /books /shop /services; do
+          for path in / /instrumentals /learning-center /music-network /fl-studio-resources /fl-studio-shortcuts /fl-studio-beginners-guide /fl-studio-mixing-guide /founding-members /books /shop /services /lesson-guitar-i-iv-v-chords /lesson-guitar-rhythm-counting /lesson-guitar-standard-tuning /lesson-fl-studio-3d-sound /lesson-fl-studio-808-bass; do
             status="$(curl --silent --show-error --retry 3 -o /tmp/brua1-indexable-page -w '%{http_code}' "https://brua1.com$path")"
             test "$status" = 200
             grep -Fq "rel=\"canonical\" href=\"https://brua1.com$path\"" /tmp/brua1-indexable-page
@@ -179,7 +192,7 @@ jobs:
           set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors 'https://brua1.com/assets/brua1-website-banner-2026.jpg' -o /tmp/brua1-banner.jpg
           echo '6fb69fe63b48def41dac1f97334643be902533859d9826844a8fd5fa644eb2ef  /tmp/brua1-banner.jpg' | sha256sum -c -
-          for path in / /instrumentals /learning-center /music-network /fl-studio-resources /fl-studio-shortcuts /fl-studio-beginners-guide /fl-studio-mixing-guide /founding-members /books /shop /services; do
+          for path in / /instrumentals /learning-center /music-network /fl-studio-resources /fl-studio-shortcuts /fl-studio-beginners-guide /fl-studio-mixing-guide /founding-members /books /shop /services /lesson-guitar-i-iv-v-chords /lesson-guitar-rhythm-counting /lesson-guitar-standard-tuning /lesson-fl-studio-3d-sound /lesson-fl-studio-808-bass; do
             curl --fail --silent --show-error --retry 3 "https://brua1.com$path" -o /tmp/brua1-share-page
             grep -Fq '<meta property="og:image" content="https://brua1.com/assets/brua1-website-banner-2026.jpg">' /tmp/brua1-share-page
           done
@@ -192,6 +205,9 @@ jobs:
           curl --fail --silent --show-error --retry 4 --retry-all-errors 'https://brua1.com/' -o /tmp/brua1-homepage.html
           grep -Fq '<link rel="icon" type="image/png" sizes="96x96" href="/assets/brua1-favicon.png">' /tmp/brua1-homepage.html
           echo 'Verified live homepage favicon reference and exact PNG bytes'
+
+      - name: Verify live educational watch pages
+        run: node scripts/validate-video-lessons.mjs --live
 
       - name: Notify IndexNow after successful public deployment
         env:
