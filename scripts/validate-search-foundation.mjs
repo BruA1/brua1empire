@@ -10,3 +10,12 @@ for(const p of ["founding-members.html","founding-members.css","founding-members
 
 import { createHash } from "node:crypto";
 const banner="https://brua1.com/assets/brua1-website-banner-2026.jpg";const bannerHash="6fb69fe63b48def41dac1f97334643be902533859d9826844a8fd5fa644eb2ef";assert.equal(createHash("sha256").update(fs.readFileSync("assets/brua1-website-banner-2026.jpg")).digest("hex"),bannerHash);assert(allow.includes("!assets/brua1-website-banner-2026.jpg"));for(const p of Object.keys(pages)){const h=fs.readFileSync(p,"utf8").split("</head>")[0];assert.equal((h.match(/<meta property="og:image" /g)||[]).length,1);assert(h.includes('<meta property="og:image" content="'+banner+'">'));assert(h.includes('<meta name="twitter:image" content="'+banner+'">'));}console.log("PASS: exact owner-supplied social banner on twelve indexable pages.");
+
+// Verify the owner-supplied, square favicon and public asset routing.
+const favicon=fs.readFileSync("assets/brua1-favicon.png");
+assert.equal(favicon.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+assert.equal(favicon.readUInt32BE(16),96);assert.equal(favicon.readUInt32BE(20),96);
+assert.equal(createHash("sha256").update(favicon).digest("hex"),"f030c5aa7c0c33cc6c6d39b4dd134c5a8488bb70a6d7130b95ca290b81fc2b3a");
+assert(allow.includes("!assets/")&&allow.includes("!assets/*.png"));
+assert(fs.readFileSync("index.html","utf8").split("</head>")[0].includes('<link rel="icon" type="image/png" sizes="96x96" href="/assets/brua1-favicon.png">'));
+console.log("PASS: 96x96 BruA1 favicon, exact asset hash and public homepage link.");

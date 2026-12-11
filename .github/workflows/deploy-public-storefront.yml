@@ -8,6 +8,7 @@ on:
       - "88cfb59bf888478bbd85362c55eec40f.txt"
       - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
+      - "assets/brua1-favicon.png"
       - "founding-members.html"
       - "founding-members.css"
       - "founding-members.js"
@@ -48,6 +49,7 @@ on:
       - "88cfb59bf888478bbd85362c55eec40f.txt"
       - "scripts/notify-indexnow.mjs"
       - "assets/brua1-website-banner-2026.jpg"
+      - "assets/brua1-favicon.png"
       - "founding-members.html"
       - "founding-members.css"
       - "founding-members.js"
@@ -181,6 +183,15 @@ jobs:
             curl --fail --silent --show-error --retry 3 "https://brua1.com$path" -o /tmp/brua1-share-page
             grep -Fq '<meta property="og:image" content="https://brua1.com/assets/brua1-website-banner-2026.jpg">' /tmp/brua1-share-page
           done
+
+      - name: Verify live BruA1 favicon
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 4 --retry-all-errors 'https://brua1.com/assets/brua1-favicon.png' -o /tmp/brua1-favicon.png
+          echo 'f030c5aa7c0c33cc6c6d39b4dd134c5a8488bb70a6d7130b95ca290b81fc2b3a  /tmp/brua1-favicon.png' | sha256sum -c -
+          curl --fail --silent --show-error --retry 4 --retry-all-errors 'https://brua1.com/' -o /tmp/brua1-homepage.html
+          grep -Fq '<link rel="icon" type="image/png" sizes="96x96" href="/assets/brua1-favicon.png">' /tmp/brua1-homepage.html
+          echo 'Verified live homepage favicon reference and exact PNG bytes'
 
       - name: Notify IndexNow after successful public deployment
         env:
