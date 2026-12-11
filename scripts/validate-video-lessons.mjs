@@ -148,3 +148,19 @@ const allow=fs.readFileSync(".assetsignore","utf8").split(/\r?\n/),lc=fs.readFil
 assert.equal(new Set(lessons.map(l=>l.id)).size,20);
 for(const l of lessons){const file=l.slug+".html",url=origin+"/"+l.slug,embed="https://www.youtube-nocookie.com/embed/"+l.id,thumb="https://i.ytimg.com/vi/"+l.id+"/default.jpg";const html=live?await (await get(url)).text():fs.readFileSync(file,"utf8");assert(allow.includes("!"+file));assert(lc.includes('href="/'+l.slug+'"'));assert(fs.readFileSync("sitemap.xml","utf8").includes("<loc>"+url+"</loc>"));assert(html.includes('<link rel="canonical" href="'+url+'">'));assert.equal((html.match(/<iframe\b/g)||[]).length,1);assert(html.includes('src="'+embed+'"'));assert(html.includes("allowfullscreen"));assert(html.includes("https://www.youtube.com/watch?v="+l.id));assert(!/noindex/i.test(html));const m=html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);assert(m);const v=JSON.parse(m[1]);assert.equal(v["@type"],"VideoObject");assert.equal(v.name,l.name);assert.equal(v.embedUrl,embed);assert.equal(v.url,url);assert.equal(v.uploadDate,l.date);assert.equal(v.duration,l.duration);assert.deepEqual(v.thumbnailUrl,[thumb]);assert(v.description.length>30);if(external){const o=await (await get("https://www.youtube.com/oembed?format=json&url="+encodeURIComponent("https://www.youtube.com/watch?v="+l.id))).json();assert.equal(o.type,"video");assert(o.html.includes(l.id),"oEmbed ID mismatch");const t=await get(thumb);assert.match(t.headers.get("content-type")||"",/^image\//);await t.arrayBuffer();}console.log("PASS: "+l.slug+(external?" (YouTube oEmbed and thumbnail)":""));}
 if(live){const h=await(await get(origin+"/learning-center")).text();for(const l of lessons)assert(h.includes('href="/'+l.slug+'"'));}
+
+// The library itself must play every dedicated lesson and preserve additional legacy videos.
+const extraLibraryVideos=["lneWd0WQ0nU","veQyw4krMFc"];
+function checkLibrary(html) {
+  const expected=[...lessons.map(l=>l.id),...extraLibraryVideos];
+  const frames=[...html.matchAll(/<iframe\b[^>]*\bsrc="https:\/\/www\.youtube-nocookie\.com\/embed\/([A-Za-z0-9_-]{11})"[^>]*>/g)];
+  assert.equal(frames.length,expected.length,"Learning Center player count");
+  assert.deepEqual(frames.map(m=>m[1]).sort(),expected.sort(),"Each unique video playable in the Learning Center");
+  for(const m of frames){assert(m[0].includes('loading="lazy"'));assert(m[0].includes("allowfullscreen"));assert(/title="[^"]+"/.test(m[0]));assert(!m[0].includes("autoplay=1"));assert(html.includes("https://www.youtube.com/watch?v="+m[1]),"Missing fallback link");}
+  for(const l of lessons)assert(html.includes('href="/'+l.slug+'"'),"Missing dedicated lesson link");
+  assert(!/<div class="hub-video" data-video=/.test(html),"Legacy click-only players must be migrated");
+  console.log("PASS: "+frames.length+" unique lazy-loaded Learning Center players, fallback links and dedicated practice guides");
+}
+checkLibrary(lc);
+if(live)checkLibrary(await (await get(origin+"/learning-center")).text());
+if(external){for(const id of extraLibraryVideos){const o=await(await get("https://www.youtube.com/oembed?format=json&url="+encodeURIComponent("https://www.youtube.com/watch?v="+id))).json();assert.equal(o.type,"video");assert(o.html.includes(id));console.log("PASS: additional Learning Center video "+id);}}
