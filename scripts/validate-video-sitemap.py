@@ -4,7 +4,8 @@ import datetime as dt
 import json
 import pathlib
 import re
-import urllib.request
+import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 from html import escape
 
@@ -19,13 +20,22 @@ def read_local(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 def read_live(path):
-    with urllib.request.urlopen(ORIGIN + "/" + path, timeout=25) as response:
-        assert response.status == 200, path
-        assert response.geturl() == ORIGIN + "/" + path, ("unexpected redirect", path)
-        assert "noindex" not in response.headers.get("X-Robots-Tag", "").lower(), path
+    # Use the same HTTP client as the existing successful production smoke checks.
+    # No redirects or changes to the site's access controls.
+    with tempfile.TemporaryDirectory() as directory:
+        body = pathlib.Path(directory) / "body"
+        headers = pathlib.Path(directory) / "headers"
+        result = subprocess.run([
+            "curl", "--fail", "--silent", "--show-error", "--retry", "2",
+            "--max-time", "25", "--dump-header", str(headers), "--output", str(body),
+            "--write-out", "%{http_code}\\n%{content_type}", ORIGIN + "/" + path
+        ], check=True, capture_output=True, text=True)
+        status, content_type = result.stdout.splitlines()
+        assert status == "200", (path, status)
+        assert not re.search(r"^x-robots-tag:[^\r\n]*noindex", headers.read_text(encoding="iso-8859-1"), re.I | re.M), path
         if path == TARGET:
-            assert response.headers.get_content_type() in ("application/xml", "text/xml"), path
-        return response.read().decode("utf-8")
+            assert content_type.split(";")[0].strip() in ("application/xml", "text/xml"), (path, content_type)
+        return body.read_text(encoding="utf-8")
 
 def generate(read, live=False):
     root = ET.fromstring(read("sitemap.xml"))
