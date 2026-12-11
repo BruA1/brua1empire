@@ -35,7 +35,7 @@ function checkLocalSeo(home,services){
  assert(org&&org.areaServed.some(x=>x.name==="Monroe"));assert(org.sameAs.includes("https://maps.google.com/maps?cid=7668787561585075708"));
  const service=JSON.parse(services.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
  assert.equal(service["@type"],"Service");assert.equal(service.provider["@id"],org["@id"]);assert(service.areaServed.some(x=>x.name==="Ouachita Parish, Louisiana"));
- assert(!service.address&&!org.address,"No unverified storefront address");
+ assert(service.serviceType.includes("Recording studio services"));assert(service.serviceType.includes("Live sound engineering"));assert(home.includes("recording studio services"));assert(services.includes("Live sound engineer:"));assert(!service.address&&!org.address,"No unverified storefront address");
  console.log("PASS: Monroe music production and audio engineering metadata, visible service copy, shared organization identity and existing inquiry route");
 }
 checkLocalSeo(localHome,localServices);
