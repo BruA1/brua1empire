@@ -38,7 +38,7 @@ const changed=new Set(git("diff","--name-only",before,"HEAD").split("\n").filter
 let bootstrap=false;
 try {git("cat-file","-e",before+":"+keyFile);} catch {bootstrap=true;}
 const shared=[...changed].some(p=>/^(style\.css|hub\.css|hub\.js|script\.js|resources\.css|resources\.js|brua1-artwork\.css|assets\/brua1-website-banner-2026\.jpg)$/.test(p));
-const notify=current.filter(url=>bootstrap||!previous.includes(url)||changed.has(pageFile(url))||shared||(changed.has("catalog/instrumentals.json")||changed.has("catalog/public-license-options.json"))&&[origin+"/",origin+"/instrumentals",origin+"/shop"].includes(url));
+const notify=current.filter(url=>bootstrap||!previous.includes(url)||changed.has(pageFile(url))||shared||((changed.has("catalog/instrumentals.json")||changed.has("catalog/public-license-options.json"))&&[origin+"/",origin+"/instrumentals",origin+"/shop"].includes(url)));
 for(const url of previous) if(!current.includes(url)) notify.push(url);
 if(!notify.length){console.log("No public URL changes; no IndexNow submission.");process.exit(0);}
 const live=await fetch(keyLocation,{signal:AbortSignal.timeout(20000),redirect:"error"});
