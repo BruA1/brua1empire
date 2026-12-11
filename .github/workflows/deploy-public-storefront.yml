@@ -254,6 +254,9 @@ jobs:
       - name: Verify live video sitemap and crawler discovery
         run: python3 scripts/validate-video-sitemap.py --live
 
+      - name: Verify live local music SEO
+        run: node scripts/validate-search-foundation.mjs --live
+
       - name: Verify live consent-gated analytics assets
         run: node scripts/validate-analytics.mjs --live
 
