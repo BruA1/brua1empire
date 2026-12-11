@@ -21,3 +21,25 @@ assert.equal(createHash("sha256").update(favicon).digest("hex"),"f030c5aa7c0c33c
 assert(allow.includes("!assets/")&&allow.includes("!assets/*.png"));
 assert(fs.readFileSync("index.html","utf8").split("</head>")[0].includes('<link rel="icon" type="image/png" sizes="96x96" href="/assets/brua1-favicon.png">'));
 console.log("PASS: 96x96 BruA1 favicon, exact asset hash and public homepage link.");
+
+const localHome=fs.readFileSync("index.html","utf8"),localServices=fs.readFileSync("services.html","utf8");
+function checkLocalSeo(home,services){
+ assert(home.includes("<title>Music Producer &amp; Audio Engineering in Monroe, LA | BruA1</title>"));
+ assert(services.includes("<title>Mixing &amp; Mastering, Audio Engineering in Monroe, LA | BruA1</title>"));
+ for(const page of [home,services]){
+  assert(page.includes("Monroe, Louisiana"));assert(page.includes("https://maps.google.com/maps?cid=7668787561585075708"));assert(page.includes('<script src="/analytics.js" defer></script>'));
+ }
+ assert(services.includes('id="local-audio"'));assert(services.includes('id="quote-form"'));
+ const orgs=[...home.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m=>JSON.parse(m[1]));
+ const org=orgs.find(x=>x["@id"]==="https://brua1.com/#organization");
+ assert(org&&org.areaServed.some(x=>x.name==="Monroe"));assert(org.sameAs.includes("https://maps.google.com/maps?cid=7668787561585075708"));
+ const service=JSON.parse(services.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+ assert.equal(service["@type"],"Service");assert.equal(service.provider["@id"],org["@id"]);assert(service.areaServed.some(x=>x.name==="Ouachita Parish, Louisiana"));
+ assert(!service.address&&!org.address,"No unverified storefront address");
+ console.log("PASS: Monroe music production and audio engineering metadata, visible service copy, shared organization identity and existing inquiry route");
+}
+checkLocalSeo(localHome,localServices);
+if(process.argv.includes("--live")){
+ const get=async url=>{const r=await fetch(url,{signal:AbortSignal.timeout(20000)});assert.equal(r.status,200,url);return r.text();};
+ checkLocalSeo(await get("https://brua1.com/"),await get("https://brua1.com/services"));
+}
