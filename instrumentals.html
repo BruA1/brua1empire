@@ -13,6 +13,10 @@
 .track .listen-only{font-size:13px;color:#e2d6ba;border:1px solid #746247;padding:10px;border-radius:8px;background:#27231e}
 
 .checkout-preview{width:min(460px,calc(100% - 28px));max-height:90vh;overflow:auto;border:1px solid #80603a;border-radius:16px;background:#151b25;color:#f7f3ea;padding:24px;box-sizing:border-box}.checkout-preview::backdrop{background:#000b}.checkout-preview h2{font-size:24px;margin:0 0 8px}.checkout-preview p{line-height:1.5}.checkout-preview fieldset{border:0;padding:0;margin:16px 0;display:grid;gap:10px}.checkout-preview fieldset label{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;border:1px solid #6d624b;border-radius:9px;padding:13px;cursor:pointer}.checkout-preview input{accent-color:#e9bb5a}.checkout-preview small{display:block;color:#c8c9ce}.checkout-preview .total{display:flex;justify-content:space-between;border-top:1px solid #6d624b;padding:16px 0}.checkout-preview .close-preview{float:right;background:transparent;color:#fff;border:0;font-size:24px;cursor:pointer}.checkout-preview .stripe-preview{display:block;width:100%;background:#635bff;color:#fff;font-size:16px;font-weight:700;border:0;border-radius:9px;padding:13px;opacity:.7}.checkout-preview .review-link{color:#f7d28b}.track .preview-checkout-button{background:none;border:1px solid #b39155;border-radius:7px;color:#f7d28b;padding:8px;cursor:pointer;text-align:left;font-size:12px}.checkout-preview .ack{display:flex;align-items:flex-start;gap:9px;margin:15px 0}
+#trackFilter{max-width:100%;padding:12px;background:#151b25;color:white;border:1px solid #596273;border-radius:8px}
+#clearTracks{cursor:pointer}.track-link{display:inline-block;padding:12px 0;text-decoration:underline;color:#f4d19b}
+#inquiryText{display:block;width:100%;box-sizing:border-box;padding:12px;background:#101620;color:#f2f5fa;font:inherit}
+.track{scroll-margin-top:140px}.track:target{outline:2px solid #f4d19b}
 </style><link rel="stylesheet" href="brua1-artwork.css?v=1"><link rel="canonical" href="https://brua1.com/instrumentals">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="BruA1 Empire">
@@ -30,7 +34,13 @@
 <meta name="twitter:description" content="Listen to original BruA1 beats and instrumentals, explore basic, premium and unlimited license options, and request licensing from BruA1 LLC.">
 <meta name="twitter:image" content="https://brua1.com/assets/brua1-website-banner-2026.jpg">
 <meta name="twitter:image:alt" content="Colorful BruA1.com artwork featuring music production, a Louisiana skyline and craftsmanship">
-<link rel="stylesheet" href="/analytics.css"><script src="/analytics.js" defer></script></head><body class="store-art"><header class="top"><a class="logo" href="index.html">BRU<span>A1</span> <small>EMPIRE</small></a><nav><a href="index.html">Home</a><a href="#catalog">Instrumentals</a><a href="#licenses">Licenses</a><a href="/customer-account">My Account</a><a href="learning-center.html">Learning Center</a><a href="music-network.html?channel=general#member-account">Community</a><a href="mailto:brua1@brua1.com">Contact</a></nav></header><main><section class="storehead"><div class="eyebrow">BRUA1 LLC</div><h1>Original <span style="color:var(--gold)">Instrumentals.</span></h1><p>Browse the BruA1 instrumental catalog. Listen to tagged and short audio previews, explore license options, and contact BruA1 LLC about a track.</p><div class="store-notice" role="status"><strong>Catalog now open:</strong> Listen to all 39 original instrumentals. View Basic, Premium, and Unlimited license options for 36 tracks, or contact us to discuss your music. Secure Stripe checkout is being prepared. No online charges yet.</div></section><section id="catalog" class="section"><div class="eyebrow">MUSIC CATALOG</div><h2>Find your sound.</h2><div class="storetools"><input id="trackSearch" type="search" placeholder="Search instrumentals by title…" aria-label="Search instrumentals"></div><p id="trackCount" class="muted" aria-live="polite"></p><div class="trackgrid" id="trackGrid"></div><p class="muted">All 39 listening previews remain available, including three tracks held from licensing. Prices and usage limits are preliminary until agreements and secure payment delivery receive final approval.</p></section><section id="licenses" class="section"><div class="eyebrow">LICENSING</div><h2>Choose the rights you need.</h2><div class="licensegrid"><article><h3>Basic</h3><strong>$29.99</strong><p>MP3 · 5 years · proposed limit of 5,000 copies and 100,000 monetized audio streams. Non-exclusive; final terms pending.</p></article><article><h3>Premium</h3><strong>$59.99</strong><p>MP3 + WAV · 10 years · proposed limit of 25,000 copies and 500,000 monetized audio streams. Non-exclusive; final terms pending.</p></article><article><h3>Unlimited</h3><strong>$99.99</strong><p>MP3 + WAV · 10 years · unlimited permitted sales and streams during the term. Non-exclusive; final terms pending.</p></article><article><h3>Exclusive</h3><strong>Request quote</strong><p>Negotiated separately for eligible instrumentals only. Requires a signed agreement.</p></article></div><div class="store-notice">The three tracks Paralyzed, Chopin, and Laid Back &amp; Litty remain available for listening only. Other tracks show nonbinding proposed license options for inquiry. No real-money checkout or automatic digital delivery is enabled.</div><div class="actions"><a class="btn" href="mailto:brua1@brua1.com?subject=BruA1%20Instrumental%20Licensing">Ask about licensing</a></div><section aria-label="Stripe checkout preparation" class="store-notice"><strong>Stripe checkout — security testing</strong><p>Catalog browsing and licensing inquiries are open. Payments will be enabled only after license terms, product-specific delivery, and production payment verification pass review.</p><button type="button" class="btn secondary" disabled aria-disabled="true">Stripe checkout coming soon</button></section></section><dialog id="checkoutPreview" class="checkout-preview" aria-labelledby="previewTitle"><button class="close-preview" type="button" id="closeCheckoutPreview" aria-label="Close preview">×</button><p class="eyebrow">LICENSE SELECTION</p><h2 id="previewTitle"></h2><p>Produced by BruA1</p><fieldset id="previewTiers"><legend>Choose your license</legend></fieldset><p id="previewRights"></p><p id="agreementNotice"><strong>Agreement notice:</strong> Songwriting and publishing splits are determined per instrumental. Final terms and the applicable schedule must be accepted before payment.</p><section id="purchaseTerms" hidden><details><summary>Read full license agreement</summary><pre id="approvedAgreement" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><details><summary>Read publishing schedule</summary><pre id="approvedSchedule" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><p>Verified account: <strong id="buyerEmail"></strong></p><label class="ack"><input id="previewAck" type="checkbox"><span>I accept the complete licensing agreement.</span></label><label class="ack"><input id="publishingAck" type="checkbox"><span>I accept the applicable publishing schedule.</span></label></section><div class="total"><span id="totalLabel">Proposed price</span><strong id="previewTotal"></strong></div><button id="stripePurchase" class="stripe-preview" type="button" disabled aria-disabled="true">Continue to secure Stripe checkout</button><p id="checkoutNotice" class="muted" role="status">Checking availability. No charge will be made without accepted terms and buyer approval.</p><p><a id="checkoutAccount" href="/customer-account" hidden>My Account — sign in / review orders</a></p><a id="previewInquiry" class="btn review-link" href="mailto:brua1@brua1.com">Request selected license</a></dialog><section id="purchaseResult" class="section" hidden><h2>Order and downloads</h2><p id="purchaseStatus" aria-live="polite"></p><div id="purchaseActions" class="actions"></div></section></main><footer>© <span id="year"></span> BruA1 Empire · BruA1 LLC</footer><script src="script.js"></script><script>
+<link rel="stylesheet" href="/analytics.css"><script src="/analytics.js" defer></script></head><body class="store-art"><header class="top"><a class="logo" href="index.html">BRU<span>A1</span> <small>EMPIRE</small></a><nav><a href="index.html">Home</a><a href="#catalog">Instrumentals</a><a href="#licenses">Licenses</a><a href="/customer-account">My Account</a><a href="learning-center.html">Learning Center</a><a href="music-network.html?channel=general#member-account">Community</a><a href="mailto:brua1@brua1.com">Contact</a></nav></header><main><section class="storehead"><div class="eyebrow">BRUA1 LLC</div><h1>Original <span style="color:var(--gold)">Instrumentals.</span></h1><p>Browse the BruA1 instrumental catalog. Listen to tagged and short audio previews, explore license options, and contact BruA1 LLC about a track.</p><div class="store-notice" role="status"><strong>Catalog now open:</strong> Listen to all 39 original instrumentals. View Basic, Premium, and Unlimited license options for 36 tracks, or contact us to discuss your music. Secure Stripe checkout is being prepared. No online charges yet.</div></section><section id="catalog" class="section"><div class="eyebrow">MUSIC CATALOG</div><h2>Find your sound.</h2><div class="storetools"><input id="trackSearch" type="search" placeholder="Search by title or track ID" aria-label="Search by title or track ID" disabled>
+<select id="trackFilter" aria-label="License availability" disabled><option value="all">All instrumentals</option><option value="options">With license options</option></select>
+<button class="btn secondary" id="clearTracks" type="button" disabled>Show all tracks</button></div><p id="trackCount" class="muted" aria-live="polite"></p><div class="trackgrid" id="trackGrid"></div><p class="muted">All 39 listening previews remain available, including three tracks held from licensing. Prices and usage limits are preliminary until agreements and secure payment delivery receive final approval.</p></section><section id="licenses" class="section"><div class="eyebrow">LICENSING</div><h2>Choose the rights you need.</h2><div class="licensegrid"><article><h3>Basic</h3><strong>$29.99</strong><p>MP3 · 5 years · proposed limit of 5,000 copies and 100,000 monetized audio streams. Non-exclusive; final terms pending.</p></article><article><h3>Premium</h3><strong>$59.99</strong><p>MP3 + WAV · 10 years · proposed limit of 25,000 copies and 500,000 monetized audio streams. Non-exclusive; final terms pending.</p></article><article><h3>Unlimited</h3><strong>$99.99</strong><p>MP3 + WAV · 10 years · unlimited permitted sales and streams during the term. Non-exclusive; final terms pending.</p></article><article><h3>Exclusive</h3><strong>Request quote</strong><p>Negotiated separately for eligible instrumentals only. Requires a signed agreement.</p></article></div><div class="store-notice">The three tracks Paralyzed, Chopin, and Laid Back &amp; Litty remain available for listening only. Other tracks show nonbinding proposed license options for inquiry. No real-money checkout or automatic digital delivery is enabled.</div><div class="actions"><a class="btn" href="mailto:brua1@brua1.com?subject=BruA1%20Instrumental%20Licensing">Ask about licensing</a></div><section aria-label="Stripe checkout preparation" class="store-notice"><strong>Stripe checkout — security testing</strong><p>Catalog browsing and licensing inquiries are open. Payments will be enabled only after license terms, product-specific delivery, and production payment verification pass review.</p><button type="button" class="btn secondary" disabled aria-disabled="true">Stripe checkout coming soon</button></section></section><dialog id="checkoutPreview" class="checkout-preview" aria-labelledby="previewTitle"><button class="close-preview" type="button" id="closeCheckoutPreview" aria-label="Close preview">×</button><p class="eyebrow">LICENSE SELECTION</p><h2 id="previewTitle"></h2><p>Produced by BruA1</p><fieldset id="previewTiers"><legend>Choose your license</legend></fieldset><p id="previewRights"></p><p id="agreementNotice"><strong>Agreement notice:</strong> Songwriting and publishing splits are determined per instrumental. Final terms and the applicable schedule must be accepted before payment.</p><section id="purchaseTerms" hidden><details><summary>Read full license agreement</summary><pre id="approvedAgreement" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><details><summary>Read publishing schedule</summary><pre id="approvedSchedule" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><p>Verified account: <strong id="buyerEmail"></strong></p><label class="ack"><input id="previewAck" type="checkbox"><span>I accept the complete licensing agreement.</span></label><label class="ack"><input id="publishingAck" type="checkbox"><span>I accept the applicable publishing schedule.</span></label></section><div class="total"><span id="totalLabel">Proposed price</span><strong id="previewTotal"></strong></div><button id="stripePurchase" class="stripe-preview" type="button" disabled aria-disabled="true">Continue to secure Stripe checkout</button><p id="checkoutNotice" class="muted" role="status">Checking availability. No charge will be made without accepted terms and buyer approval.</p><p><a id="checkoutAccount" href="/customer-account" hidden>My Account — sign in / review orders</a></p><a id="previewInquiry" class="btn review-link" href="mailto:brua1@brua1.com">Request selected license</a>
+<details><summary>Prefer webmail? Copy your inquiry</summary>
+<p>Send this message to <strong>brua1@brua1.com</strong>. No order or payment is created.</p>
+<textarea id="inquiryText" aria-label="License inquiry message" rows="8" readonly></textarea>
+<button class="btn secondary" id="copyInquiry" type="button">Copy inquiry</button><p id="copyStatus" role="status"></p></details></dialog><section id="purchaseResult" class="section" hidden><h2>Order and downloads</h2><p id="purchaseStatus" aria-live="polite"></p><div id="purchaseActions" class="actions"></div></section></main><footer>© <span id="year"></span> BruA1 Empire · BruA1 LLC</footer><script src="script.js"></script><script>
 "use strict";
 const grid=document.getElementById("trackGrid");
 const counter=document.getElementById("trackCount");
@@ -40,10 +50,14 @@ let licenseListings=new Map();
 const licenseText={basic:"Basic",premium:"Premium",unlimited:"Unlimited"};
 const licenseFormats={basic:"MP3",premium:"MP3 + WAV",unlimited:"MP3 + WAV"};
 const priceLabel=cents=>"$"+(cents/100).toFixed(2);
-function requestLink(track,option){
+function inquiryDraft(track,option){
   const name=licenseText[option.tier];
   const subject="BruA1 "+name+" license inquiry: "+track.title+" ("+track.id+")";
   const body="Hello BruA1,\n\nI am interested in the "+name+" license for "+track.title+".\nProduct ID: "+track.id+"\nProposed price: "+priceLabel(option.price_cents)+"\n\nPlease confirm final availability, signed licensing terms, and payment arrangements. I understand this is an inquiry, not a purchase.\n\nThank you.";
+  return {subject,body};
+}
+function requestLink(track,option){
+  const {subject,body}=inquiryDraft(track,option);
   return "mailto:brua1@brua1.com?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
 }
 const previewDialog=document.getElementById("checkoutPreview");
@@ -105,6 +119,9 @@ function updateCheckoutPreview(){
   document.getElementById("previewTotal").textContent=priceLabel(option.price_cents);
   document.getElementById("previewRights").textContent=previewRights[option.tier]+" Non-exclusive; one new song per license.";
   document.getElementById("previewInquiry").href=requestLink(currentPreview.track,option);
+  const draft=inquiryDraft(currentPreview.track,option);
+  document.getElementById("inquiryText").value=draft.subject+"\n\n"+draft.body;
+  document.getElementById("copyStatus").textContent="";
   loadOffer(currentPreview.track,option);
 }
 function openCheckoutPreview(track,item){
@@ -124,14 +141,31 @@ function openCheckoutPreview(track,item){
   if(typeof previewDialog.showModal==="function")previewDialog.showModal();else previewDialog.setAttribute("open","");
 }
 document.getElementById("closeCheckoutPreview").addEventListener("click",()=>{if(typeof previewDialog.close==="function")previewDialog.close();else previewDialog.removeAttribute("open");});
+document.getElementById("copyInquiry").addEventListener("click",async()=>{
+  const box=document.getElementById("inquiryText"),status=document.getElementById("copyStatus"),text=box.value;
+  try{
+    await navigator.clipboard.writeText(text);
+    if(box.value===text)status.textContent="Copied. Paste into an email to brua1@brua1.com.";
+  }catch{
+    box.focus();box.select();status.textContent="Message selected. Use your device’s Copy command.";
+  }
+});
+function hasOptions(track){
+  const item=licenseListings.get(track.id);
+  return item?.availability==="license_options_preview"&&item.checkout_enabled===false&&
+    Array.isArray(item.options)&&item.options.length===3&&
+    new Set(item.options.map(o=>o?.tier)).size===3&&
+    item.options.every(o=>o&&Object.hasOwn(licenseText,o.tier)&&o.status==="inquiry_only"&&
+      o.currency==="USD"&&Number.isInteger(o.price_cents)&&o.price_cents>0);
+}
 function makeLicensing(track){
   const item=licenseListings.get(track.id);
-  if(!item||item.availability==="listening_only"||!Array.isArray(item.options)||item.options.length!==3){
+  if(!hasOptions(track)){
     const held=document.createElement("p");
     held.className="listen-only";
     held.textContent=item&&item.availability==="listening_only"?
       "Listening preview only — licensing is not available for this instrumental yet.":
-      "Listening preview available. License options are being prepared.";
+      "License data unavailable. Please retry later.";
     return held;
   }
   const details=document.createElement("details");
@@ -155,15 +189,24 @@ function makeLicensing(track){
   const preview=document.createElement("button");preview.type="button";preview.className="preview-checkout-button";preview.textContent="Compare and select license";preview.addEventListener("click",()=>openCheckoutPreview(track,item));details.append(summary,rows,preview,note);
   return details;
 }
+const trackFilter=document.getElementById("trackFilter"),clearTracks=document.getElementById("clearTracks");
 function renderTracks(){
   const query=search.value.trim().toLowerCase();
-  const filtered=tracks.filter(item=>item.title.toLowerCase().includes(query));
-  const count=tracks.filter(item=>licenseListings.get(item.id)?.availability==="license_options_preview").length;
-  counter.textContent=filtered.length+" instrumental"+(filtered.length===1?"":"s")+" shown · "+
-    (licenseListings.size?count+" with proposed license options · "+(tracks.length-count)+" listening only":"Loading licensing options");
+  const filtered=tracks.filter(item=>(item.title.toLowerCase().includes(query)||item.id.toLowerCase().includes(query))&&
+    (trackFilter.value==="all"||hasOptions(item)));
+  const count=filtered.filter(hasOptions).length;
+  const held=filtered.filter(t=>licenseListings.get(t.id)?.availability==="listening_only").length;
+  const unknown=filtered.length-count-held;
+  counter.textContent=filtered.length?
+    filtered.length+" instrumental"+(filtered.length===1?"":"s")+" shown · "+count+" with proposed license options · "+held+" listening only"+
+    (unknown?" · "+unknown+" awaiting license data. Retry later.":""):
+    "No matches. Try another title or choose Show all tracks.";
+  grid.querySelectorAll("audio").forEach(audio=>audio.pause());
   grid.replaceChildren();
   for(const track of filtered){
-    const card=document.createElement("article");card.className="track";
+    const card=document.createElement("article");card.className="track";card.id="beat-"+track.id;
+    const link=document.createElement("a");link.className="track-link";link.href="#"+card.id;
+    link.textContent="Link to this beat";link.setAttribute("aria-label","Link to "+track.title);
     const symbol=document.createElement("div");symbol.className="symbol";symbol.textContent="♫";
     const heading=document.createElement("h3");heading.textContent=track.title;
     const formats=document.createElement("p");
@@ -192,11 +235,25 @@ function renderTracks(){
     }else{
       status.textContent="Audio preview in preparation";
     }
-    card.append(status,makeLicensing(track));
+    card.append(status,makeLicensing(track),link);
     grid.append(card);
   }
 }
-search.addEventListener("input",renderTracks);
+function clearBeatHash(){
+  if(location.hash.startsWith("#beat-"))history.replaceState(history.state,"",location.pathname+location.search);
+}
+function showSharedBeat(){
+  const track=tracks.find(t=>location.hash==="#beat-"+t.id);
+  if(!track)return;
+  if(!document.getElementById("beat-"+track.id)){
+    trackFilter.value="all";search.value="";renderTracks();
+  }
+  document.getElementById("beat-"+track.id)?.scrollIntoView({block:"start"});
+}
+search.addEventListener("input",()=>{clearBeatHash();renderTracks();});
+trackFilter.addEventListener("change",()=>{clearBeatHash();renderTracks();});
+clearTracks.addEventListener("click",()=>{clearBeatHash();search.value="";trackFilter.value="all";renderTracks();search.focus();});
+window.addEventListener("hashchange",showSharedBeat);
 counter.textContent="Loading verified catalog…";
 Promise.all([
   fetch("catalog/instrumentals.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error("Catalog unavailable");return r.json();}),
@@ -207,7 +264,8 @@ Promise.all([
   if(listing&&Array.isArray(listing.items)&&listing.checkout_enabled===false&&listing.items.length===tracks.length){
     licenseListings=new Map(listing.items.filter(i=>i&&typeof i.id==="string").map(i=>[i.id,i]));
   }
-  renderTracks();
+  search.disabled=false;clearTracks.disabled=false;trackFilter.disabled=!tracks.some(hasOptions);
+  renderTracks();showSharedBeat();
 }).catch(()=>{
   counter.textContent="The instrumental catalog is temporarily unavailable. Please contact us for current titles.";
   grid.replaceChildren();
