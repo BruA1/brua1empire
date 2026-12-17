@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 import {createHash,createHmac} from "node:crypto";
 import {scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
 import {productOffer,acceptProductOrder} from "../fulfillment/stripe-product-orders.mjs";
-import {beginStripeProduct,verifiedProductPayment,reconcileStripeProduct,ownedStripeOrder} from "../fulfillment/stripe-product-payment.mjs";
+import {stripeProductProvider,beginStripeProduct,verifiedProductPayment,reconcileStripeProduct,ownedStripeOrder} from "../fulfillment/stripe-product-payment.mjs";
 import {stripePrivateAudio} from "../fulfillment/stripe-product-delivery.mjs";
 import {issueStripeLicense,stripeLicenseDocument} from "../fulfillment/stripe-product-issuance.mjs";
 import {stripeProductWebhook} from "../fulfillment/stripe-product-webhook.mjs";
@@ -27,7 +27,7 @@ test("product assent binds exact approved terms and publishing schedule to verif
  db.prepare("INSERT INTO commerce_approved_terms VALUES(?,?,?,?)").run(version,sha(terms),terms,"fixture");
  db.prepare("INSERT INTO commerce_publishing_schedules VALUES(?,?,?,?,?)").run(pid,sv,sha(schedule),schedule,"fixture");
  const flags=["CHECKOUT_ROUTES_ENABLED","LIVE_CHECKOUT_ENABLED","LICENSE_ISSUANCE_ENABLED","REAL_AUDIO_DELIVERY_ENABLED","MERCHANT_IDENTITY_VERIFIED","FINAL_TERMS_PUBLISHED","OWNER_FINAL_GO_LIVE_SIGNOFF","RIGHTS_REVIEW_COMPLETED","DELIVERY_INTEGRATION_QA_PASS","PRODUCTION_STRIPE_QA_PASS","WEBHOOK_SIGNATURE_QA_PASS","REFUND_AND_DISPUTE_QA_PASS","BUYER_RECEIPT_SERVICE_QA_PASS","PRIVACY_AND_REFUND_POLICY_APPROVED","TAX_CONFIGURATION_VERIFIED","LOCAL_OCCUPATIONAL_LICENSE_VERIFIED"];
- const env={...Object.fromEntries(flags.map(x=>[x,"true"])),STRIPE_ENVIRONMENT:"live",AGREEMENT_STATUS:"LEGAL_APPROVED",APPROVED_TERMS_VERSION:version,APPROVED_TERMS_SHA256:sha(terms),APPROVED_PUBLISHING_SCHEDULE_VERSION:sv,STRIPE_LIVE_SECRET:"sk_live_fixture",STRIPE_LIVE_WEBHOOK_SECRET:"whsec_fixture",ORDERS_DB:adapter,NETWORK_DB:adapter,INSTRUMENTAL_MASTERS:{}};
+ const env={LOCAL_SALES_TAX_REGISTRATION_VERIFIED:"true",BEAT_TAX_CODES_APPROVED:"true",BEAT_TAX_CODE_BASIC:"txcd_00000001",BEAT_TAX_CODE_PREMIUM:"txcd_00000002",BEAT_TAX_CODE_UNLIMITED:"txcd_00000003",...Object.fromEntries(flags.map(x=>[x,"true"])),STRIPE_ENVIRONMENT:"live",AGREEMENT_STATUS:"LEGAL_APPROVED",APPROVED_TERMS_VERSION:version,APPROVED_TERMS_SHA256:sha(terms),APPROVED_PUBLISHING_SCHEDULE_VERSION:sv,STRIPE_LIVE_SECRET:"sk_live_fixture",STRIPE_LIVE_WEBHOOK_SECRET:"whsec_fixture",ORDERS_DB:adapter,NETWORK_DB:adapter,INSTRUMENTAL_MASTERS:{}};
  const req=(t=token,origin="https://brua1.com")=>new Request("https://brua1.com/api/stripe-product/offer",{method:"POST",headers:{Origin:origin,"X-BruA1-Request":"1",Cookie:"__Host-brua1_customer="+t}});
  const input={id,productId:pid,tier:"premium",accepted:true};
  const o=await productOffer(req(),env,input,{now});assert.equal(o.priceCents,5999);assert.deepEqual(o.formats,["mp3","wav"]);assert.equal(o.termsText,terms);assert.equal(o.scheduleText,schedule);
@@ -44,6 +44,22 @@ test("product assent binds exact approved terms and publishing schedule to verif
  assert.throws(()=>db.exec("UPDATE stripe_product_orders SET subtotal=2999,tier='basic'"));
  const session={id:"cs_live_fixture",livemode:true,mode:"payment",client_reference_id:id,metadata:{order_id:id,product_id:pid,tier:"premium",offer_hash:o.offerHash},amount_subtotal:5999,currency:"usd",url:"https://checkout.stripe.com/c/pay/fixture",status:"open",payment_status:"unpaid"};
  const provider={create:async()=>session,retrieve:async()=>session};
+ // Synthetic codes and a local transport only. Never submit these examples to Stripe.
+ const order=db.prepare("SELECT * FROM stripe_product_orders WHERE id=?").get(id);
+ for(const change of [{LOCAL_SALES_TAX_REGISTRATION_VERIFIED:"false"},{BEAT_TAX_CODES_APPROVED:undefined},
+   {["BEAT_TAX_CODE_"+order.tier.toUpperCase()]:"txcd_10202000"},
+   {["BEAT_TAX_CODE_"+order.tier.toUpperCase()]:"invalid"}]){
+   await assert.rejects(beginStripeProduct(req(),{...env,...change},id,{provider,now}),/Beat tax review pending/);
+   assert.equal(db.prepare("SELECT status FROM stripe_product_orders WHERE id=?").get(id).status,"ACCEPTED");
+ }
+ for(const [tier,expected] of [["basic","txcd_00000001"],["premium","txcd_00000002"],["unlimited","txcd_00000003"]]){
+   const local=stripeProductProvider(env,async(_url,{body})=>{
+     assert.equal(body.get("line_items[0][price_data][product_data][tax_code]"),expected);
+     assert.equal(body.get("automatic_tax[enabled]"),"true");
+     return Response.json({livemode:true});
+   });
+   await local.create({...order,tier});
+ }
  assert.equal((await beginStripeProduct(req(),env,id,{provider,now})).url,session.url);
  const pending=await ownedStripeOrder(req(),env,id,now);
  await assert.rejects(reconcileStripeProduct(env,pending,{provider,now}));
@@ -77,6 +93,7 @@ test("product assent binds exact approved terms and publishing schedule to verif
  await assert.rejects(stripePrivateAudio(req(),env,{id,format:"wav"},{provider,now}));
  session.payment_intent.latest_charge.amount_refunded=1;
  const refund={id:"evt_refund_fixture",type:"charge.refunded",livemode:true,data:{object:{payment_intent:"pi_fixture",livemode:true}}};
+ env.LOCAL_SALES_TAX_REGISTRATION_VERIFIED="false"; // Pausing sales must not block refunds.
  const rr=await send(refund);assert.equal(rr.status,200);assert.equal((await rr.json()).disposition,"revoked");
  assert.equal(db.prepare("SELECT status FROM stripe_product_licenses WHERE order_id=?").get(id).status,"REVOKED");
  await assert.rejects(stripeLicenseDocument(req(),env,id,{provider,now}));
