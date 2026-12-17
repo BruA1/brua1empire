@@ -4,6 +4,18 @@ import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
 import {buyerTestCheckout,testTerms,sandboxStripe,buyerVerifiedEvent} from "../workers/brua1-stripe-sandbox/buyer-checkout.mjs";
+async function checkTestDocument(response,id,tier,total){
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get("cache-control"),"no-store");
+ const lines=(await response.text()).split("\n");
+ for(const line of [
+   "BRUA1 LLC — TEST ONLY / NO RIGHTS GRANTED",
+   "Order: "+id,"Tier: "+tier,
+   "Verified test payment: "+(total/100).toFixed(2)+" USD",
+   "Agreement hash: "+testTerms.sha256
+ ])assert.ok(lines.includes(line), "Missing test document field: "+line);
+}
+
 test("test checkout binds server price and exact assent to verified buyer, rejects tampering and revokes refunded order",async()=>{
  const db=new DatabaseSync(":memory:");
  db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec(readFileSync("workers/brua1-stripe-sandbox/buyer-schema.sql","utf8"));
@@ -39,7 +51,7 @@ test("test checkout binds server price and exact assent to verified buyer, rejec
  assert.equal((await call("reconcile",{id})).status,200);assert.equal((await call("reconcile",{id})).status,200);
  assert.equal(db.prepare("SELECT status FROM stripe_buyer_test_orders").get().status,"PAID_TEST");
  assert.equal((await call("document",{id},other)).status,403);
- for(let n=0;n<3;n++){const r=await call("document",{id});assert.equal(r.status,200);assert.match(await r.text(),/TEST ONLY \/ NO RIGHTS GRANTED/);}
+ for(let n=0;n<3;n++)await checkTestDocument(await call("document",{id}),id,"basic",3299);
  assert.equal((await call("document",{id})).status,403);
  assert.equal((await call("audio",{id,format:"mp3"},other)).status,403);
  assert.equal((await call("audio",{id,format:"wav"})).status,403);
@@ -48,6 +60,7 @@ test("test checkout binds server price and exact assent to verified buyer, rejec
  session.payment_intent.latest_charge.refunded=true;
  const refund={id:"evt_refund_fixture",type:"charge.refunded",livemode:false,data:{object:{livemode:false,payment_intent:session.payment_intent.id}}};
  assert.equal((await buyerVerifiedEvent(refund,env,{stripe,now})).status,200);
+ assert.equal((await call("document",{id})).status,404);
  assert.equal((await call("audio",{id,format:"mp3"})).status,404);assert.equal((await call("reconcile",{id})).status,404);
  assert.equal(db.prepare("SELECT status FROM stripe_buyer_test_orders").get().status,"REVOKED");
  assert.throws(()=>sandboxStripe({STRIPE_TEST_SECRET:"sk_live_fake"}));
@@ -73,9 +86,13 @@ test("Premium and Unlimited grant MP3 and valid WAV only to the paid owner, and 
  const call=(path,x,t=token)=>buyerTestCheckout(new Request("https://brua1.com/api/stripe-test/"+path,{method:"POST",headers:{Origin:"https://brua1.com","X-BruA1-Request":"1","Content-Type":"application/json",Cookie:"__Host-brua1_customer="+t},body:JSON.stringify(x)}),env,{now,stripe});
  assert.equal((await call("create",{id,tier,accepted:true,termsHash:testTerms.sha256})).status,200);
  assert.equal((await call("audio",{id,format:"wav"})).status,409);
+ assert.equal((await call("document",{id})).status,409);
  session.payment_status="paid";
  const event={id:"evt_"+tier,livemode:false,type:"checkout.session.completed",data:{object:{object:"checkout.session",id:session.id,livemode:false,metadata:session.metadata}}};
  assert.equal((await buyerVerifiedEvent(event,env,{stripe,now})).status,200);
+ assert.equal((await (await buyerVerifiedEvent(event,env,{stripe,now})).json()).duplicate,true);
+ assert.equal((await call("document",{id},other)).status,403);
+ await checkTestDocument(await call("document",{id}),id,tier,subtotal);
  const summary=await (await call("reconcile",{id})).json();assert.deepEqual(summary.formats,["mp3","wav"]);assert.equal(summary.tier,tier);assert.equal(summary.total,subtotal);
  assert.equal((await call("audio",{id,format:"wav"},other)).status,403);
  assert.equal((await call("audio",{id,format:"flac"})).status,403);
@@ -85,6 +102,7 @@ test("Premium and Unlimited grant MP3 and valid WAV only to the paid owner, and 
  session.payment_intent.latest_charge.amount_refunded=1;
  const refund={id:"evt_refund_"+tier,livemode:false,type:"charge.refunded",data:{object:{livemode:false,payment_intent:session.payment_intent.id}}};
  assert.equal((await buyerVerifiedEvent(refund,env,{stripe,now})).status,200);
+ assert.equal((await call("document",{id})).status,404);
  assert.equal((await call("audio",{id,format:"mp3"})).status,404);
  assert.equal((await call("audio",{id,format:"wav"})).status,404);
  }
