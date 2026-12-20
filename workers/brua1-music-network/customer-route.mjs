@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
-import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword,scopedHash,PasswordRuntimeError,legacyCustomerMember,customerLink} from "./password-auth.mjs";
-const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",TOKEN=/^[a-f0-9]{64}$/;
+import {CUSTOMER_TERMS,emailChallenge,customerRegister,beginCustomerSignup,completeCustomerSignup,passwordLogin,changePassword,scopedHash,PasswordRuntimeError,legacyCustomerMember,customerLink} from "./password-auth.mjs";
+const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",PENDING="__Host-brua1_pending_signup",TOKEN=/^[a-f0-9]{64}$/;
 const hash=x=>scopedHash(x,"customer");
 const artistOwner=(db,token,now)=>token?db.prepare("SELECT m.id,m.display_name FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0").bind(hash(token),now).first():null;
 function profileText(value,min,max){
@@ -25,6 +25,10 @@ async function artistProfile(db,token,now,input){
 async function logout(db,raw,now){if(TOKEN.test(raw||""))await db.prepare("UPDATE network_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE token_hash=?").bind(now,hash(raw)).run();}
 const response=(status,data,cookie)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",...(cookie?{"Set-Cookie":cookie}:{})}});
 const cookie=(token,age)=>COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
+const pendingCookie=raw=>PENDING+"="+raw+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+(raw?900:0);
+function pendingFrom(request){const a=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).filter(x=>x.startsWith(PENDING+"="));return a.length===1?a[0].slice(PENDING.length+1):null;}
+const confirmMail=code=>({subject:"Confirm your BruA1 email",text:"Confirm your email and build your BruA1 artist profile:\n\n"+ORIGIN+"/customer-account?view=community#confirm="+code+"\n\nOpen the link in the browser you used to sign up. It expires in 15 minutes. If you didn’t request it, ignore this email."});
+const emailEnv=env=>({...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:{send:async m=>{const r=await env.CUSTOMER_AUTH_EMAIL.send({...m,from:"accounts@notify.brua1.com"});if(!r?.messageId)throw Error("Email acceptance unavailable");}}});
 export function sessionFrom(request){
  const matches=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).filter(x=>x.startsWith(COOKIE+"="));
  if(matches.length!==1)return null;const token=matches[0].slice(COOKIE.length+1);return TOKEN.test(token)?token:null;
@@ -61,7 +65,7 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  if(env.CUSTOMER_AUTH_ENABLED!=="true"||env.CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED!=="true"||!env.NETWORK_DB||!env.CUSTOMER_TURNSTILE_SITE_KEY||!env.CUSTOMER_TURNSTILE_SECRET||typeof env.CUSTOMER_AUTH_EMAIL?.send!=="function")return response(503,{error:"Customer accounts are not open yet"});
  const db=env.NETWORK_DB;
  if(request.headers.has("Authorization"))return response(403,{error:"Customer cookie required"});
- if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true,privateArtistProfile:true,publicArtistDirectory:true});
+ if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true,privateArtistProfile:true,publicArtistDirectory:true,communitySignupHandoff:true});
  if(request.method==="GET"&&p==="/api/customer/artist-directory"){try{const raw=u.searchParams.get("page")??"0";if(!/^\d{1,4}$/.test(raw))return response(400,{error:"Invalid directory page"});const q=await db.prepare("SELECT p.name,p.genre,p.bio FROM listening_artists p JOIN network_members m ON m.id=p.member_id JOIN network_password_accounts a ON a.member_id=p.member_id LEFT JOIN listening_profile_holds h ON h.member_id=p.member_id WHERE p.visible=1 AND m.status=\'ACTIVE\' AND a.verified_at>0 AND h.member_id IS NULL ORDER BY p.name COLLATE NOCASE,p.member_id LIMIT 25 OFFSET ?").bind(Number(raw)*24).all();const rows=q.results??[];return response(200,{artists:rows.slice(0,24),more:rows.length>24});}catch{return response(503,{error:"Directory temporarily unavailable"});}}
  const token=sessionFrom(request);
  if(request.method==="GET"&&p==="/api/customer/artist-profile"){try{return await artistProfile(db,token,now)}catch{return response(503,{error:"Artist profile unavailable"})}}
@@ -76,9 +80,21 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  try{
   if(p==="/api/customer/artist-profile")return await artistProfile(db,token,now,x);
   if(p==="/api/customer/logout"){if(token)await logout(db,token,now);return response(200,{loggedOut:true},cookie("",0));}
-  if(!["/api/customer/email-code","/api/customer/register","/api/customer/link","/api/customer/login","/api/customer/reset"].includes(p))return response(404,{error:"Not found"});
+  if(p==="/api/customer/confirm-registration"){
+   if(token)return response(409,{error:"Already signed in; reopen your account page"});
+   const r=await completeCustomerSignup(db,x.confirmation,pendingFrom(request),now);
+   const res=sessionResponse(r,now);if(r.status<400)res.headers.append("Set-Cookie",pendingCookie(""));return res;
+  }
+  if(!["/api/customer/start-registration","/api/customer/email-code","/api/customer/register","/api/customer/link","/api/customer/login","/api/customer/reset"].includes(p))return response(404,{error:"Not found"});
   if(!await verifyHuman(env,x.challengeToken))return response(403,{error:"Human verification required"});
   const ip=request.headers.get("CF-Connecting-IP")||"unknown";
+  if(p==="/api/customer/start-registration"){
+   if(token)return response(409,{error:"Already signed in"});
+   try{if(await screen(x.password))return response(400,{error:"Choose a different password of at least 15 characters"});}
+   catch{return response(503,{error:"Password safety screening is temporarily unavailable. Please try again later.",reference:"AUTH-SCREEN"});}
+   const r=await beginCustomerSignup(db,emailEnv(env),x,now,ip,confirmMail);
+   return r.status>=400&&r.status!==503?response(r.status,r.data):response(200,{message:"If eligible, a verification email will arrive."},r.browser?pendingCookie(r.browser):undefined);
+  }
   if(p==="/api/customer/email-code"){
    if(!["signup","reset","upgrade"].includes(x.purpose))return response(400,{error:"Invalid request"});
    const legacy=x.purpose==="upgrade"?await legacyCustomerMember(db,x.accessKey):null;
