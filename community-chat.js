@@ -34,7 +34,7 @@ async function refresh(){
  catch(err){status.textContent=err.message;if(err.status===401||err.status===404){d("chat-form").hidden=true;d("chat-moderation").hidden=true;list.replaceChildren();byId="";}d("chat-signed-out").hidden=err.status!==401;}
  finally{waiting=false;}
 }
-function schedule(){clearTimeout(timer);if(!document.hidden)timer=setTimeout(async()=>{await refresh();schedule();},12000);}
+function schedule(){clearTimeout(timer);if(!document.hidden&&d("chat-signed-out").hidden)timer=setTimeout(async()=>{await refresh();schedule();},12000);}
 document.addEventListener("visibilitychange",()=>{clearTimeout(timer);if(!document.hidden)void refresh().then(schedule);});
 window.addEventListener("pagehide",()=>clearTimeout(timer));
 window.addEventListener("pageshow",()=>void refresh().then(schedule));
