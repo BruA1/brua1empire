@@ -127,7 +127,7 @@ export async function listeningRoute(req,env,{now=age(),authenticate=session}={}
    if(p==="/moderation/reports"&&method==="GET"){
     const rows=await list(db,"SELECT t.id,t.title,t.state,r.reason,r.created FROM listening_reports r JOIN listening_tracks t ON t.id=r.track_id WHERE r.resolved_at IS NULL ORDER BY r.created LIMIT 100");return response(200,{reports:rows});
    }
-   const m=/^\\/moderation\\/tracks\\/([a-f0-9-]{36})$/.exec(p);
+   const m=new RegExp("^/moderation/tracks/([a-f0-9-]{36})$").exec(p);
    if(m&&method==="POST"){
     const x=await json(req);requireInput(["hide","dismiss"].includes(x.action),422,"Choose hide or dismiss.");
     if(x.action==="hide")await run(db,"UPDATE listening_tracks SET state=\'hidden\' WHERE id=? AND state=\'ready\'",m[1]);
