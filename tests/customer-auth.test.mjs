@@ -16,10 +16,20 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal((await call("config",undefined,"",{}, {CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED:"false"})).status,503);
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"},"",{Origin:"https://evil.invalid"})).status,403);
  assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"bot"})).status,403);
- assert.equal((await call("email-code",{email,purpose:"signup",challengeToken:"human"})).status,200);
- assert.equal(sent[0].from,"accounts@notify.brua1.com");const emailCode=sent[0].text.match(/[a-f0-9]{64}/)[0];
+ assert.equal((await (await call("config")).json()).communityEmailLink,true);
+ assert.equal((await call("email-code",{email,purpose:"signup",delivery:"link",challengeToken:"human"})).status,200);
+ assert.equal(sent[0].from,"accounts@notify.brua1.com");
+ assert.equal(sent[0].subject,"Confirm your BruA1 email");
+ const url=new URL(sent[0].text.match(/https:\/\/[^\s]+/)[0]);
+ assert.equal(url.origin,"https://brua1.com");assert.equal(url.pathname,"/customer-account");
+ assert.equal(url.search,"?view=community");assert.match(url.hash,/^#confirm=[a-f0-9]{64}$/);
+ const emailCode=url.hash.slice(9);
+ assert.equal((await call("register",{...data,email:"other@example.invalid",emailCode})).status,400);
+ assert.equal((await call("register",{...data,emailCode},"",{},{},{now:opts.now+901})).status,400);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_members").get().n,0);
  // Two independently issued codes for the same normalized email must not create two identities.
  assert.equal((await call("email-code",{email:"  CUSTOMER@EXAMPLE.INVALID  ",purpose:"signup",challengeToken:"human"})).status,200);
+ assert.equal(sent.at(-1).subject,"Your BruA1 verification code");
  const duplicateCode=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
  assert.notEqual(duplicateCode,emailCode);
  const communityProof=await passwordRegister(adapter,{...data,emailCode,termsVersion:"BRUA1-FOUNDING-BETA-V2",adultConfirmed:true},opts.now);assert.equal(communityProof.status,400);
