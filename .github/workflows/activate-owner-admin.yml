@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test owner dashboard
-        run: node --test tests/owner-admin.test.mjs tests/owner-inbox.test.mjs
+        run: node --test tests/owner-admin.test.mjs tests/owner-inbox.test.mjs tests/owner-google-realtime.test.mjs
       - name: Test approval policy
         run: python3 scripts/os-boss-review.py --self-test
       - name: Validate isolated gateway release script
