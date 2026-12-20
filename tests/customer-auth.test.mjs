@@ -7,7 +7,7 @@ import {customerRoute,sessionFrom,breached} from "../workers/brua1-music-network
 import {emailChallenge,passwordRegister,passwordLogin,scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
 import {login as legacyLogin} from "../workers/brua1-music-network/auth.mjs";
 test("customer registration and secure cookie lifecycle without community enrollment",async()=>{
- const db=new DatabaseSync(":memory:");db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/private-artist-profile.sql","utf8"));
+ const db=new DatabaseSync(":memory:");db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/private-artist-profile.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/public-artist-directory.sql","utf8"));
  const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}},batch:async xs=>{db.exec("BEGIN");try{const out=[];for(const s of xs)out.push(await s.run());db.exec("COMMIT");return out}catch(e){db.exec("ROLLBACK");throw e}}};
  const sent=[],env={CUSTOMER_AUTH_ENABLED:"true",CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED:"true",NETWORK_DB:adapter,CUSTOMER_TURNSTILE_SITE_KEY:"fixture-site",CUSTOMER_TURNSTILE_SECRET:"fixture-secret",CUSTOMER_AUTH_EMAIL:{send:async m=>{sent.push(m);return {messageId:"fixture"}}}};
  const email="customer@example.invalid",password="A long test-only password 134",data={email,password,displayName:"Test Customer",acceptedTerms:true,termsVersion:"BRUA1-CUSTOMER-ACCOUNT-V1",challengeToken:"human"};
@@ -63,13 +63,22 @@ test("customer registration and secure cookie lifecycle without community enroll
  assert.equal((await (await call("artist-profile",undefined,c)).json()).profile,null);
  const entry={name:"Test Artist",genre:"Jazz",bio:"A short musical bio."};
  assert.equal((await call("artist-profile",entry,c,{Origin:"https://other.example.invalid"})).status,403);
- assert.equal((await call("artist-profile",{...entry,visible:true},c)).status,400);
+ assert.equal((await call("artist-profile",{...entry,visible:"yes"},c)).status,422);
  assert.equal((await call("artist-profile",{...entry,bio:"x".repeat(501)},c)).status,422);
  const saved=await call("artist-profile",entry,c);assert.equal(saved.status,200);
  assert.deepEqual((await saved.json()).profile,{...entry,visible:false});
  const updated=await call("artist-profile",{...entry,name:"Updated Artist"},c);assert.equal(updated.status,200);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM listening_artists").get().n,1);
  assert.equal((await (await call("artist-profile",undefined,c)).json()).profile.name,"Updated Artist");
+ const list=async()=>{const z=await call("artist-directory");assert.equal(z.status,200);assert.equal(z.headers.get("Cache-Control"),"no-store");return (await z.json()).artists;};
+ assert.deepEqual(await list(),[]);
+ assert.equal((await call("artist-profile",{...entry,visible:true},c)).status,200);
+ assert.deepEqual(await list(),[entry]);
+ db.prepare("INSERT INTO listening_profile_holds(member_id,noted_at) SELECT member_id,? FROM listening_artists").run(opts.now);
+ assert.deepEqual(await list(),[]);
+ db.prepare("DELETE FROM listening_profile_holds").run();
+ assert.equal((await call("artist-profile",{...entry,visible:false},c)).status,200);
+ assert.deepEqual(await list(),[]);
  assert.equal((await call("me",undefined,c,{Authorization:"Bearer fixture"})).status,403);
  assert.equal((await call("logout",{},c,{"X-BruA1-Request":"0"})).status,403);
  assert.equal((await call("login",{...data,password:"wrong but long enough"})).status,401);
