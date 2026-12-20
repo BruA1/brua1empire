@@ -41,11 +41,12 @@ require(command_id!=d1(ob[0]),"Command database must be isolated")
 existing_commands=[b for b in settings["bindings"] if b.get("name")=="COMMAND_DB"]
 require(not existing_commands or (len(existing_commands)==1 and existing_commands[0].get("type")=="d1" and d1(existing_commands[0])==command_id),"Existing command binding mismatch")
 # Preserve only explicitly supported read-only integration configuration.
-allowed={"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OS_OWNER_INBOX_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256","OS_BRAIN_ENABLED","OS_BRAIN_SHEET_ID","OS_BRAIN_SERVICE_ACCOUNT"}
+allowed={"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OS_OWNER_INBOX_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256","OS_BRAIN_ENABLED","OS_BRAIN_SHEET_ID","OS_BRAIN_SERVICE_ACCOUNT","GA4_READONLY_OAUTH"}
 require(all(b.get("name") in allowed for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
 brain={b["name"]:b for b in settings["bindings"] if b["name"].startswith("OS_BRAIN_")}
 require(all(b["type"]=="secret_text" if name=="OS_BRAIN_SERVICE_ACCOUNT" else b["type"]=="plain_text" for name,b in brain.items()),"Invalid Central Brain binding type")
-require(not any(b.get("type")=="secret_text" and b.get("name")!="OS_BRAIN_SERVICE_ACCOUNT" for b in settings["bindings"]),"Unexpected secret configuration")
+require(not any(b.get("type")=="secret_text" and b.get("name") not in {"OS_BRAIN_SERVICE_ACCOUNT","GA4_READONLY_OAUTH"} for b in settings["bindings"]),"Unexpected secret configuration")
+require(not any(b.get("name")=="GA4_READONLY_OAUTH" and b.get("type")!="secret_text" for b in settings["bindings"]),"Invalid GA4 secret type")
 brain_vars={name:b.get("text") for name,b in brain.items() if b["type"]=="plain_text"}
 require(brain_vars.get("OS_BRAIN_ENABLED","false") in ("true","false"),"Invalid Central Brain flag")
 require("OS_BRAIN_SHEET_ID" not in brain_vars or brain_vars["OS_BRAIN_SHEET_ID"]=="1hLS13exJiuJvsa0PRcGK85OoAFlmrHKQbiVTfjwZyt0","Central Brain sheet mismatch")
@@ -111,8 +112,10 @@ for name,expected in (("NETWORK_DB",d1(ob[0])),("COMMAND_DB",command_id)):
 require(all(stored.get(k)==v for k,v in brain_vars.items()),"Central Brain configuration readback mismatch")
 if "OS_BRAIN_SERVICE_ACCOUNT" in brain:
     require(any(b.get("name")=="OS_BRAIN_SERVICE_ACCOUNT" and b.get("type")=="secret_text" for b in new["bindings"]),"Central Brain secret not preserved")
+if any(b.get("name")=="GA4_READONLY_OAUTH" for b in settings["bindings"]):
+    require(any(b.get("name")=="GA4_READONLY_OAUTH" and b.get("type")=="secret_text" for b in new["bindings"]),"GA4 reporting secret not preserved")
 print("Verified isolated COMMAND_DB binding and enabled owner-only command API.")
 print("Owner Worker deployed with exact identity pins and existing database binding.")
-for suffix in ("/","/api/members","/api/commands","/api/owner-inbox"):
+for suffix in ("/","/api/members","/api/commands","/api/owner-inbox","/api/google-realtime"):
     print("Unauthenticated check "+suffix+": "+gate(suffix))
 print("Unauthenticated requests denied. Interactive owner login still required; Access inventory not independently verified.")
