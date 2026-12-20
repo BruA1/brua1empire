@@ -7,7 +7,7 @@ import {customerRoute,sessionFrom,breached} from "../workers/brua1-music-network
 import {emailChallenge,passwordRegister,passwordLogin,scopedHash} from "../workers/brua1-music-network/password-auth.mjs";
 import {login as legacyLogin} from "../workers/brua1-music-network/auth.mjs";
 test("customer registration and secure cookie lifecycle without community enrollment",async()=>{
- const db=new DatabaseSync(":memory:");db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/private-artist-profile.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/public-artist-directory.sql","utf8"));
+ const db=new DatabaseSync(":memory:");db.exec(readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/private-artist-profile.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/public-artist-directory.sql","utf8"));db.exec(readFileSync("workers/brua1-music-network/customer-pending-signups.sql","utf8"));
  const adapter={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{first:async()=>s.get(...args)||null,all:async()=>({results:s.all(...args)}),run:async()=>({meta:{changes:Number(s.run(...args).changes)}})}}}},batch:async xs=>{db.exec("BEGIN");try{const out=[];for(const s of xs)out.push(await s.run());db.exec("COMMIT");return out}catch(e){db.exec("ROLLBACK");throw e}}};
  const sent=[],env={CUSTOMER_AUTH_ENABLED:"true",CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED:"true",NETWORK_DB:adapter,CUSTOMER_TURNSTILE_SITE_KEY:"fixture-site",CUSTOMER_TURNSTILE_SECRET:"fixture-secret",CUSTOMER_AUTH_EMAIL:{send:async m=>{sent.push(m);return {messageId:"fixture"}}}};
  const email="customer@example.invalid",password="A long test-only password 134",data={email,password,displayName:"Test Customer",acceptedTerms:true,termsVersion:"BRUA1-CUSTOMER-ACCOUNT-V1",challengeToken:"human"};
@@ -123,6 +123,21 @@ test("customer registration and secure cookie lifecycle without community enroll
  const linkedReset=sent.at(-1).text.match(/[a-f0-9]{64}/)[0];
  const linkedChange=await call("reset",{...linkData,emailCode:linkedReset,password:newPassword});assert.equal(linkedChange.status,200);
  assert.ok(await legacyLogin(adapter,legacyKey,opts.now));
+ const firstOnboarding={...data,email:"pending@example.invalid",displayName:"Artist Pending"};
+ const start=await call("start-registration",firstOnboarding);assert.equal(start.status,200);
+ const browser=start.headers.get("set-cookie").split(";")[0];
+ assert.match(start.headers.get("set-cookie"),/^__Host-brua1_pending_signup=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=900/);
+ const proof=new URL(sent.at(-1).text.match(/https:\/\/[^\s]+/)[0]).hash.slice(9);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM network_password_accounts WHERE email=?").get(firstOnboarding.email).n,0);
+ assert.notEqual(db.prepare("SELECT password_hash FROM customer_pending_signups").get().password_hash,firstOnboarding.password);
+ assert.equal((await call("confirm-registration",{confirmation:proof})).status,409);
+ assert.equal((await call("confirm-registration",{confirmation:proof},browser,{Origin:"https://other.example.invalid"})).status,403);
+ assert.equal((await call("confirm-registration",{confirmation:proof},browser,{},{},{now:opts.now+901})).status,409);
+ const done=await call("confirm-registration",{confirmation:proof},browser);assert.equal(done.status,201);
+ assert.equal((await call("confirm-registration",{confirmation:proof},browser)).status,409);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM customer_pending_signups").get().n,0);
+ const onboardSession=done.headers.getSetCookie().find(x=>x.startsWith("__Host-brua1_customer=")).split(";")[0];
+ assert.equal((await (await call("artist-profile",undefined,onboardSession)).json()).defaultName,"Artist Pending");
  // Count failed and successful email attempts together; reserve capacity for other account email.
  const n=db.prepare("SELECT COUNT(*) n FROM network_email_challenges").get().n;
  for(let i=n;i<50;i++)db.prepare("INSERT INTO network_email_challenges(id,email,purpose,member_id,code_hash,ip_hash,created_at,expires_at) VALUES(?,?, 'signup',NULL,?,?,?,?)").run("quota-"+i,"quota"+i+"@example.invalid",createHash("sha256").update("quota-"+i).digest("hex"),"f".repeat(64),opts.now,opts.now+900);
