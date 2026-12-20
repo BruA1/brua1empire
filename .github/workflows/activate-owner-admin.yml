@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test owner dashboard
-        run: node --test tests/owner-admin.test.mjs
+        run: node --test tests/owner-admin.test.mjs tests/owner-inbox.test.mjs
       - name: Test approval policy
         run: python3 scripts/os-boss-review.py --self-test
       - name: Validate isolated gateway release script
@@ -79,6 +79,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_API_TOKEN }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
         run: python3 scripts/activate-owner-admin.py
       - name: Stage isolated agent gateway (one-time release)
         if: github.event_name == 'push' || inputs.retry_gateway == true
