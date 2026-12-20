@@ -1,0 +1,19 @@
+name: Community chat gates
+on:
+  pull_request:
+    paths:
+      - 'community-chat.*'
+      - 'index.html'
+      - 'workers/brua1-music-network/community-chat-worker.mjs'
+      - 'tests/community-chat.test.mjs'
+permissions:
+  contents: read
+jobs:
+  chat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/community-chat.test.mjs

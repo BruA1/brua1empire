@@ -1,4 +1,6 @@
 "use strict";
+const legacyChatRoom=new URLSearchParams(location.search).get("channel");
+if(location.hash==="#member-account"&&["general","producers","education","collaborations","opportunities","feedback"].includes(legacyChatRoom))location.replace("/community-chat?channel="+encodeURIComponent(legacyChatRoom));
 const professionGroups={"Music":{"musician":"Musician","vocalist":"Vocalist / singer","producer":"Music producer","songwriter":"Songwriter","ghostwriter":"Music ghostwriter","audio_engineer":"Audio engineer","dj":"DJ","recording_studio":"Recording studio","video_creator":"Music video creator","artist":"Recording artist"}};
 const professionLabels=professionGroups.Music;
 function node(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
