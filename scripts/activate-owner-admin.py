@@ -41,7 +41,7 @@ require(command_id!=d1(ob[0]),"Command database must be isolated")
 existing_commands=[b for b in settings["bindings"] if b.get("name")=="COMMAND_DB"]
 require(not existing_commands or (len(existing_commands)==1 and existing_commands[0].get("type")=="d1" and d1(existing_commands[0])==command_id),"Existing command binding mismatch")
 # Preserve only explicitly supported read-only integration configuration.
-allowed={"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256","OS_BRAIN_ENABLED","OS_BRAIN_SHEET_ID","OS_BRAIN_SERVICE_ACCOUNT"}
+allowed={"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OS_OWNER_INBOX_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256","OS_BRAIN_ENABLED","OS_BRAIN_SHEET_ID","OS_BRAIN_SERVICE_ACCOUNT"}
 require(all(b.get("name") in allowed for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
 brain={b["name"]:b for b in settings["bindings"] if b["name"].startswith("OS_BRAIN_")}
 require(all(b["type"]=="secret_text" if name=="OS_BRAIN_SERVICE_ACCOUNT" else b["type"]=="plain_text" for name,b in brain.items()),"Invalid Central Brain binding type")
@@ -90,7 +90,7 @@ require(template.count("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID")==1 
 conf=template.replace("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID",d1(ob[0])).replace("workers_dev = false","workers_dev = true")
 conf+='\n[[d1_databases]]\nbinding = "COMMAND_DB"\ndatabase_name = "brua1-os-commands"\ndatabase_id = "'+command_id+'"\n'
 conf+="\n[vars]\n"
-for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true",**brain_vars}.items():
+for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true","OS_OWNER_INBOX_ENABLED":"true",**brain_vars}.items():
     conf+=k+" = "+json.dumps(v)+"\n"
 # Wrangler prints variable values; keep its output out of public CI logs.
 p=root/"wrangler.activate.toml"
@@ -104,7 +104,7 @@ finally:
 # Confirm configuration readback before reporting deployment success.
 new=get(path+"/settings")
 stored={b.get("name"):b.get("text") for b in new["bindings"] if b.get("type")=="plain_text"}
-require(all(stored.get(k)==v for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true"}.items()),"Identity or command flag readback mismatch")
+require(all(stored.get(k)==v for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true","OS_OWNER_INBOX_ENABLED":"true"}.items()),"Identity or command flag readback mismatch")
 for name,expected in (("NETWORK_DB",d1(ob[0])),("COMMAND_DB",command_id)):
     found=[b for b in new["bindings"] if b.get("name")==name and b.get("type")=="d1"]
     require(len(found)==1 and d1(found[0])==expected,"Database binding readback mismatch: "+name)
