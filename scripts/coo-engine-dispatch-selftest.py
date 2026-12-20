@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import time
@@ -22,7 +23,7 @@ def run(engine_root):
     with tempfile.TemporaryDirectory(prefix="coo-dispatch-test-") as directory:
         isolated = Path(directory)
         database = isolated / "fixture.sqlite3"
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db:
             db.executescript("CREATE TABLE tasks(id TEXT,idempotency_key TEXT); CREATE TABLE engine_state(key TEXT PRIMARY KEY,value TEXT);")
         ledger = WorkerCommunicationLedger(database, isolated)
         def must_fail(call):
@@ -51,7 +52,7 @@ def run(engine_root):
         assert done["state"] == "completed" and done["evidence_count"] == 1
         assert adapter.import_one(ledger, item, now) == done
         assert len([e for e in ledger.list_events(key) if e["event_type"] == "approval_granted"]) == 1
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db:
             assert db.execute("SELECT COUNT(*) FROM worker_handoffs").fetchone()[0] == 1
     print("PASS: real ledger import, exact revision, department isolation, duplicate retry, approval, progress and completion; fixture database removed.")
 

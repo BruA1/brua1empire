@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
 import sys
 import time
 import urllib.error
@@ -109,7 +110,7 @@ def ledger_for(root):
         configured = root / configured
     if Path(settings.project_root).resolve() != root or not configured.is_file() or not configured.resolve().is_relative_to(root):
         raise ValueError("Configured ledger is not the existing local engine database")
-    with sqlite3.connect(configured.resolve().as_uri()+"?mode=ro", uri=True, timeout=10) as db:
+    with closing(sqlite3.connect(configured.resolve().as_uri()+"?mode=ro", uri=True, timeout=10)) as db:
         db.execute("PRAGMA query_only=ON")
         if db.execute("SELECT value FROM engine_state WHERE key='emergency_stop'").fetchone() == ("1",):
             raise ValueError("Emergency stop: import disabled")
