@@ -47,7 +47,7 @@ test("owner dashboard keeps provider snapshot design and serves valid browser Ja
 
 test("signed-out inbox requests cannot initialize or read storage",async()=>{
  const db={prepare(){assert.fail("Signed-out request reached database");},batch(){assert.fail("Signed-out request attempted schema change");}};
- const env={COMMAND_DB:db,OS_COMMANDS_ENABLED:"true"};
+ const env={COMMAND_DB:db,OS_COMMANDS_ENABLED:"true",OS_OWNER_INBOX_ENABLED:"true"};
  for(const method of ["GET","POST"]){
   const r=await route(new Request(O+"/api/owner-inbox",{method,headers:{Origin:O}}),env);
   assert.equal(r.status,403);
