@@ -171,8 +171,7 @@ test("closed community never offers old keys, even with a stale session", async(
   assert.equal(get("member-account").hidden,true);
   assert.equal(get("account-controls").children.length,0);
   assert.equal(scrolled,true);
-  assert.equal(requests.length,1);
-  assert.match(requests[0],/\/health$/);
+  assert.deepEqual(requests,["/api/customer/artist-directory?page=0","https://brua1-music-network.a1productions0527.workers.dev/health"]);
  }
 });
 
