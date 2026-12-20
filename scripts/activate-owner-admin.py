@@ -82,6 +82,20 @@ def gate(suffix):
         require(e.code in (401,403),"Unable to verify unauthenticated denial; HTTP "+str(e.code))
         return "HTTP "+str(e.code)
 root=pathlib.Path("workers/brua1-owner-admin")
+# Idempotent migration on the already verified isolated COMMAND_DB only.
+gate("/")
+ddl=(root/"owner-inbox-schema.sql").read_text()
+queries=[line.strip() for line in ddl.split(";") if line.strip()]
+require(len(queries)==2 and queries[0].startswith("CREATE TABLE IF NOT EXISTS os_owner_inbox ") and queries[1].startswith("CREATE INDEX IF NOT EXISTS os_owner_inbox_created ON os_owner_inbox"),"Unexpected owner inbox migration")
+for sql in queries:
+    req=urllib.request.Request(base+"/d1/database/"+command_id+"/query",data=json.dumps({"sql":sql}).encode(),headers={"Authorization":"Bearer "+(os.environ.get("CLOUDFLARE_D1_API_TOKEN") or token),"Content-Type":"application/json","Accept":"application/json"},method="POST")
+    try:
+        with urllib.request.urlopen(req,timeout=30) as response:
+            data=json.load(response)
+    except urllib.error.HTTPError as e:
+        raise SystemExit("Isolated inbox migration failed with HTTP "+str(e.code)) from None
+    require(data.get("success") and len(data.get("result",[]))==1 and data["result"][0].get("success"),"Isolated inbox migration rejected")
+print("Verified additive owner inbox migration on isolated COMMAND_DB.")
 template=(root/"wrangler.toml.example").read_text()
 require(template.count("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID")==1 and 'workers_dev = false' in template and 'preview_urls = false' in template,"Unexpected template")
 conf=template.replace("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID",d1(ob[0])).replace("workers_dev = false","workers_dev = true")
