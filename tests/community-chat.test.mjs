@@ -10,7 +10,7 @@ test("two verified members chat, channels stay separate, reports remain private"
  for(const [id,t,name,status] of [["alpha",a,"Artist A","ACTIVE"],["beta",b,"Artist B","ACTIVE"],["disabled",c,"Artist C","SUSPENDED"]]){
   db.prepare("INSERT INTO network_members VALUES(?,?,?,?)").run(id,name,status,now);
   db.prepare("INSERT INTO network_sessions(token_hash,member_id,expires_at) VALUES(?,?,?)").run(scopedHash(t,"customer"),id,now+600);
-  db.prepare("INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) VALUES(?,?,?,?,?,?)").run(id,id+"@example.invalid","hash","salt",now,now);
+  db.prepare("INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) VALUES(?,?,?,?,?,?)").run(id,id+"@example.invalid","1".repeat(64),"2".repeat(32),now,now);
  }
  const sql={prepare(s){return{bind(...a){const x=db.prepare(s);return{first:async()=>x.get(...a)??null,all:async()=>({results:x.all(...a)}),run:async()=>({meta:x.run(...a)})}}}}};
  const env={COMMUNITY_CHAT_ENABLED:"true",NETWORK_DB:sql,CHAT_MODERATOR_ID:"beta"};
