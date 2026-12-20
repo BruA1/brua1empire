@@ -41,7 +41,7 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  if(env.CUSTOMER_AUTH_ENABLED!=="true"||env.CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED!=="true"||!env.NETWORK_DB||!env.CUSTOMER_TURNSTILE_SITE_KEY||!env.CUSTOMER_TURNSTILE_SECRET||typeof env.CUSTOMER_AUTH_EMAIL?.send!=="function")return response(503,{error:"Customer accounts are not open yet"});
  const db=env.NETWORK_DB;
  if(request.headers.has("Authorization"))return response(403,{error:"Customer cookie required"});
- if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS});
+ if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true});
  const token=sessionFrom(request);
  if(request.method==="GET"&&p==="/api/customer/me"){
   if(!token)return response(401,{error:"Sign in required"});
@@ -61,7 +61,7 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
    const legacy=x.purpose==="upgrade"?await legacyCustomerMember(db,x.accessKey):null;
    if(x.purpose==="upgrade"&&!legacy)return response(401,{error:"Existing member access required"});
    const adapter={send:async m=>{const r=await env.CUSTOMER_AUTH_EMAIL.send({...m,from:"accounts@notify.brua1.com"});if(!r?.messageId)throw Error("Email acceptance unavailable")}};
-   const r=await emailChallenge(db,{...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:adapter},x,now,ip,legacy?.id||null,"customer");
+   const r=await emailChallenge(db,{...env,NETWORK_PASSWORD_AUTH_ENABLED:"true",NETWORK_AUTH_EMAIL:adapter},x,now,ip,legacy?.id||null,"customer",x.purpose==="signup"&&x.delivery==="link" ? code=>({subject:"Confirm your BruA1 email",text:"Confirm your email to finish creating your BruA1 community account:\n\n"+ORIGIN+"/customer-account?view=community#confirm="+code+"\n\nThis link expires in 15 minutes. If you didn’t request it, ignore this email."}) : null);
    // Keep eligible and ineligible email responses identical, including sender failure.
    return r.status===503?response(200,{message:"If eligible, a verification email will arrive."}):response(r.status,r.data);
   }
