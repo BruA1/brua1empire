@@ -1,13 +1,14 @@
 // Render only authenticated, bounded aggregate snapshots. No external scripts, tracking, or provider writes.
 export const analyticsStyle = '.analytics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px;margin-top:16px}.analytics-card{min-width:0;border:1px solid var(--line);border-radius:12px;background:#11151d;padding:16px}.analytics-card h3{margin:0 0 8px}.analytics-total{font-size:28px;font-weight:750;font-variant-numeric:tabular-nums;color:var(--ink)}.analytics-graph{width:100%;height:auto;display:block;margin:10px 0}.analytics-card .status-label{margin-bottom:8px}.analytics-metrics{display:grid;gap:8px;margin:12px 0}.analytics-metric{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:8px}.analytics-metric span{color:var(--muted);overflow-wrap:anywhere}.analytics-metric strong{text-align:right;white-space:nowrap}.analytics-card details{margin-top:12px}.analytics-card table{min-width:0;font-size:13px}.analytics-card td,.analytics-card th{padding:6px}.analytics-card a{color:var(--gold)}';
-export const analyticsMarkup = '<section class="panel" id="analytics" aria-labelledby="analytics-title"><h2 id="analytics-title">Business analytics</h2><p>Audience growth, daily performance and commercial reporting by platform.</p><button type="button" id="analytics-refresh">Refresh recorded analytics</button><p id="analytics-notice" role="status" aria-live="polite">Checking reporting snapshots…</p><div id="analytics-cards" class="analytics-grid"></div></section>';
+export const analyticsMarkup = '<section class="panel" id="analytics" aria-labelledby="analytics-title"><h2 id="analytics-title">Business analytics</h2><p>Audience growth, daily performance and commercial reporting by platform.</p><button type="button" id="analytics-refresh">Refresh dashboard reports</button><p id="analytics-notice" role="status" aria-live="polite">Checking reporting snapshots…</p><div id="analytics-cards" class="analytics-grid"></div></section>';
 export const analyticsScript = String.raw`
 const analyticsPlatforms=[
+ {key:'google_analytics',name:'Google Analytics',view:'Website traffic',url:'https://analytics.google.com/analytics/web/'},
  {key:'youtube',name:'YouTube',color:'#ff6868',audience:'Subscribers',view:'Video views',url:'https://studio.youtube.com/'},
  {key:'facebook',name:'Facebook',color:'#69a7ff',audience:'Followers',view:'Reels views',url:'https://www.facebook.com/'},
  {key:'tiktok',name:'TikTok',color:'#68ddcf',audience:'Followers',view:'Video views',url:'https://www.tiktok.com/'},
- {key:'amazon_associates',name:'Amazon Associates',color:'#e7b75b',view:'Commissions',url:'https://affiliate-program.amazon.com/'},
- {key:'amazon_storefront',name:'Amazon Influencer storefront',color:'#e7b75b',view:'Onsite commissions',url:'https://affiliate-program.amazon.com/'},
+ {key:'amazon_associates',name:'Amazon Associates',color:'#e7b75b',view:'Commissions',url:'https://affiliate-program.amazon.com/home/reports'},
+ {key:'amazon_storefront',name:'Amazon Influencer storefront',color:'#e7b75b',view:'Onsite commissions',url:'https://affiliate-program.amazon.com/home/reports'},
  {key:'amazon_kdp',name:'Amazon KDP',color:'#e7b75b',view:'Royalties',url:'https://kdpreports.amazon.com/'}
 ];
 function analyticsNode(tag,content,cls){const p=document.createElement(tag);if(content!==undefined)p.textContent=String(content);if(cls)p.className=cls;return p}
@@ -32,7 +33,16 @@ function analyticsGraph(series,color,title){
  const details=analyticsNode('details'),summary=analyticsNode('summary','View daily numbers'),table=analyticsNode('table'),head=analyticsNode('tr');head.append(analyticsNode('th','Date'),analyticsNode('th',title));table.append(head);
  series.values.forEach((v,i)=>{const tr=analyticsNode('tr');tr.append(analyticsNode('td',series.days[i]),analyticsNode('td',v===null?'Unavailable':analyticsValue(v)));table.append(tr)});details.append(summary,table);wrap.append(details);return wrap
 }
-function renderPlatformAnalytics(snapshots){
+const metricText={active_users:'Active users',sessions:'Sessions',screen_page_views:'Page views',clicks:'Clicks',ordered_items:'Ordered items',shipped_items:'Shipped items',returned_items:'Returned items',commission_usd:'Affiliate commissions (USD)',onsite_commission_usd:'Onsite commissions (USD)',orders:'Orders',units_sold:'Units sold',estimated_royalties_usd:'Estimated royalties (USD)'};
+function renderProviderReport(card,p,r){
+ if(!r||!r.metrics){card.append(analyticsNode('p','No verified report connected','status-label'),analyticsNode('p',p.key==='google_analytics'?'Website traffic and Google Realtime are separate reports.':'No numbers published here until an authorized provider report is available.'));return;}
+ card.append(analyticsNode('p',r.state==='stale_snapshot'?'Older report · not current':'Latest verified report','status-label'));
+ card.append(analyticsNode('p',r.periodStart+' to '+r.periodEnd+' · checked '+date(r.observedAt)+' CT. Not live.'));
+ const list=analyticsNode('div',undefined,'analytics-metrics');
+ for(const [key,value] of Object.entries(r.metrics)){if(!Object.hasOwn(metricText,key)||typeof value!=='number'||!Number.isFinite(value))continue;const label=metricText[key];const item=analyticsNode('div',undefined,'analytics-metric');item.append(analyticsNode('span',label),analyticsNode('strong',key.endsWith('_usd')?value.toLocaleString('en-US',{style:'currency',currency:'USD'}):analyticsValue(value)));list.append(item);}
+ card.append(list);
+}
+function renderPlatformAnalytics(snapshots,providerReports){
  const container=el('analytics-cards'),notice=el('analytics-notice');container.replaceChildren();
  const snapshot=snapshots?.metricool,valid=snapshot&&['snapshot','stale_snapshot'].includes(snapshot.state)&&Array.isArray(snapshot.metrics);
  const metrics=valid?snapshot.metrics:[];
@@ -42,11 +52,11 @@ function renderPlatformAnalytics(snapshots){
   const relevant=metrics.filter(m=>typeof m?.label==='string'&&m.label.startsWith(p.key+' ')&&!m.label.startsWith(p.key+' daily '));
   const isSocial=!!p.audience,series=analyticsSeries(metrics,p.key,'views'),audienceSeries=analyticsSeries(metrics,p.key,'audience');
   const audience=relevant.find(m=>m.label.startsWith(p.key+' '+p.audience+' ('));
-  if(!isSocial){card.append(analyticsNode('p','Reporting access pending','status-label'),analyticsNode('p','No verified earnings or sales report is connected. No zero or estimated values shown.'))}
+  if(!isSocial){renderProviderReport(card,p,providerReports?.[p.key]);if(p.key==='amazon_storefront')card.append(analyticsNode('p','Select the Onsite Store ID in Amazon to see onsite earnings separately.'));}
   else if(!relevant.length){card.append(analyticsNode('p','No verified data available','status-label'))}
   else{
    card.append(analyticsNode('p',snapshot.state==='stale_snapshot'?'Stale recorded analytics':'Recorded analytics','status-label'));
-   if(audience){card.append(analyticsNode('div',analyticsValue(audience.value),'analytics-total'),analyticsNode('p',audience.label.slice(p.key.length+1)))}
+   if(audience){card.append(analyticsNode(snapshot.state==='stale_snapshot'?'p':'div',analyticsValue(audience.value),snapshot.state==='stale_snapshot'?'':'analytics-total'),analyticsNode('p',audience.label.slice(p.key.length+1)))}
    const controls=analyticsNode('label','Chart metric'),select=analyticsNode('select'),viewOption=analyticsNode('option',p.view),audOption=analyticsNode('option',p.audience);viewOption.value='views';audOption.value='audience';select.append(viewOption,audOption);controls.append(select);card.append(controls);
    const chart=analyticsNode('div');card.append(chart);
    const draw=()=>{chart.replaceChildren();const chosen=select.value==='audience'?audienceSeries:series;const label=select.value==='audience'?p.audience:p.view;chart.append(chosen?analyticsGraph(chosen,p.color,label):analyticsNode('p','Daily '+label.toLowerCase()+' series not available. Summary metrics below.'))};select.value='views';select.onchange=draw;draw();
