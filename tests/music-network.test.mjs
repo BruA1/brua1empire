@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {Script} from "node:vm";
-test("public preview is linked, honest, and contains no checkout or collection form",()=>{const html=fs.readFileSync("music-network.html","utf8"),home=fs.readFileSync("index.html","utf8"),allow=fs.readFileSync(".assetsignore","utf8");assert(home.includes('href="music-network.html"'));assert(html.includes("Community signup is temporarily closed"));assert(html.includes("choose your own password"));assert(html.includes("fictional examples"));assert(!/<form\b|type="password"|type="email"/i.test(html));assert(!/paypal\.com\//i.test(html.replaceAll("https://www.paypal.com/myaccount/autopay/","")));assert.match(html,/<button id="subscribe-monthly"[^>]*disabled/);assert.match(html,/<button id="subscribe-annual"[^>]*disabled/);assert(html.includes("Memberships coming soon"));for(const f of ["music-network.html","music-network.css","music-network.js"])assert(allow.includes("!"+f));assert(!allow.includes("!workers/"));new Script(fs.readFileSync("music-network.js","utf8"));});
+test("public preview is linked, honest, and contains no checkout or collection form",()=>{const html=fs.readFileSync("music-network.html","utf8"),home=fs.readFileSync("index.html","utf8"),allow=fs.readFileSync(".assetsignore","utf8");assert(home.includes('href="music-network.html"'));assert(html.includes("Free community account signup is open for testing"));assert(html.includes("choose your own password"));assert(html.includes("/customer-account.html?view=community"));assert(html.includes("fictional examples"));assert(!/<form\b|type="password"|type="email"/i.test(html));assert(!/paypal\.com\//i.test(html.replaceAll("https://www.paypal.com/myaccount/autopay/","")));assert.match(html,/<button id="subscribe-monthly"[^>]*disabled/);assert.match(html,/<button id="subscribe-annual"[^>]*disabled/);assert(html.includes("Memberships coming soon"));for(const f of ["music-network.html","music-network.css","music-network.js"])assert(allow.includes("!"+f));assert(!allow.includes("!workers/"));new Script(fs.readFileSync("music-network.js","utf8"));});
 test("isolated community schema supports multiple roles and entitlement records",()=>{const db=new DatabaseSync(":memory:");db.exec(fs.readFileSync("workers/brua1-music-network/schema.sql","utf8"));db.exec("INSERT INTO network_members VALUES ('m1','Example','ACTIVE',1); INSERT INTO network_memberships VALUES ('m1',NULL,'TRIAL',100,1); INSERT INTO network_profiles(member_id,display_name) VALUES('m1','Example'); INSERT INTO network_roles VALUES('m1','producer'),('m1','musician');");assert.equal(db.prepare("SELECT count(*) AS n FROM network_roles").get().n,2);assert.equal(db.prepare("SELECT directory_visible FROM network_profiles").get().directory_visible,0);assert.equal(db.prepare("SELECT count(*) AS n FROM network_channels").get().n,10);assert.throws(()=>db.exec("INSERT INTO network_roles VALUES('m1','invalid')"));assert.throws(()=>db.exec("INSERT INTO network_blocks VALUES('m1','m1')"));db.close();});
 
 test("member API rejects visitors and expired members, persists private chat and forum, respects blocks",async()=>{
@@ -173,5 +173,21 @@ test("closed community never offers old keys, even with a stale session", async(
   assert.equal(scrolled,true);
   assert.equal(requests.length,1);
   assert.match(requests[0],/\/health$/);
+ }
+});
+
+test("community account opens on signup and signed-in community views skip orders", async()=>{
+ const code=fs.readFileSync("customer-account.js","utf8");
+ for(const signedIn of [false,true]){
+  const el=new Map(),requests=[];
+  const get=id=>{if(!el.has(id))el.set(id,{addEventListener(){},reset(){},textContent:"",value:""});return el.get(id);};
+  new Script(code).runInNewContext({URLSearchParams,location:{search:"?view=community"},document:{getElementById:get,querySelectorAll:()=>[],createElement:()=>({}),head:{append:s=>s.onload()}},window:{turnstile:{render:()=>1}},fetch:async url=>{requests.push(url);return {ok:url.endsWith("/config")||signedIn,json:async()=>url.endsWith("/config")?{enabled:true,siteKey:"test",termsVersion:"v1"}:signedIn?{customer:{displayName:"Tester",email:"tester@example.invalid"}}:{error:"Sign in required"}};}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(get("legacy-mode").hidden,true);
+  assert.equal(get("store-library").hidden,true);
+  assert.equal(get("form-title").textContent,"Create account");
+  assert.deepEqual(requests,["/api/customer/config","/api/customer/me"]);
+  if(signedIn)assert.equal(get("dashboard").hidden,false);
+  else{assert.equal(get("entry").hidden,false);assert.equal(get("email-code").required,true);assert.equal(get("legacy-key").required,false);}
  }
 });
