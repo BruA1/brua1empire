@@ -35,3 +35,21 @@ body:has(main.watch-main) > footer,body:has(main.svc) > footer{
   color:#eeebef;
 }
 @media(max-width:780px){.home-art .home-lower-art{background-position:64% center}body.home-art .home-lower-art #meet-brua1{background-position:62% center}body.home-art > footer{padding-block:48px}}
+
+/* Art across the desktop canvas, including the gutters outside the cards. */
+@media(min-width:900px){
+  body.home-art > main{
+    background-color:#0b0e14;
+    background-image:linear-gradient(90deg,rgba(11,14,20,.28) 0%,rgba(11,14,20,.86) 15%,#0b0e14 29%,#0b0e14 71%,rgba(11,14,20,.86) 85%,rgba(11,14,20,.28) 100%),var(--brua1-art-community),var(--brua1-art-neon);
+    background-position:center,left center,right center;
+    background-size:100% 100%,max(50vw,420px) auto,max(50vw,420px) auto;
+    background-repeat:no-repeat,repeat-y,repeat-y;
+    background-attachment:scroll,fixed,fixed;
+  }
+  body.home-art .home-lower-art{
+    background-color:transparent;
+    background-size:min(100%,1180px) 100%,min(100%,1180px) 100%;
+    background-position:center,center;
+    background-repeat:no-repeat;
+  }
+}
