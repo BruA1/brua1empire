@@ -157,11 +157,11 @@ export async function listeningRoute(req,env,{now=age(),authenticate=session}={}
   }
   if(p==="/me/photo"&&method==="PUT")return await imageUpload(req,db,bucket,who,null,now);
   if(p==="/artists"&&method==="GET"){
-   const rows=await list(db,"SELECT a.* FROM listening_artists a JOIN network_members m ON m.id=a.member_id WHERE a.visible=1 AND m.status='ACTIVE' AND "+ownerOrVisible()+" ORDER BY a.name COLLATE NOCASE LIMIT 50",who,who,who);
+   const rows=await list(db,"SELECT a.* FROM listening_artists a JOIN network_members m ON m.id=a.member_id WHERE a.visible=1 AND EXISTS(SELECT 1 FROM listening_media_preferences f WHERE f.member_id=a.member_id AND f.shared=1) AND NOT EXISTS(SELECT 1 FROM listening_profile_holds h WHERE h.member_id=a.member_id) AND m.status='ACTIVE' AND "+ownerOrVisible()+" ORDER BY a.name COLLATE NOCASE LIMIT 50",who,who,who);
    return response(200,{artists:rows.map(artist)});
   }
   if(p==="/feed"&&method==="GET"){
-   const rows=await list(db,"SELECT t.*,a.name FROM listening_tracks t JOIN listening_artists a ON a.member_id=t.member_id JOIN network_members m ON m.id=a.member_id WHERE t.state='ready' AND a.visible=1 AND m.status='ACTIVE' AND "+ownerOrVisible()+" ORDER BY t.created DESC LIMIT 50",who,who,who);
+   const rows=await list(db,"SELECT t.*,a.name FROM listening_tracks t JOIN listening_artists a ON a.member_id=t.member_id JOIN network_members m ON m.id=a.member_id WHERE t.state='ready' AND a.visible=1 AND EXISTS(SELECT 1 FROM listening_media_preferences f WHERE f.member_id=a.member_id AND f.shared=1) AND NOT EXISTS(SELECT 1 FROM listening_profile_holds h WHERE h.member_id=a.member_id) AND m.status='ACTIVE' AND "+ownerOrVisible()+" ORDER BY t.created DESC LIMIT 50",who,who,who);
    return response(200,{tracks:rows.map(track)});
   }
   const am=/^\/artists\/([^/]+)(\/photo)?$/.exec(p);
