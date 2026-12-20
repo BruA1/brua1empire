@@ -1,3 +1,4 @@
+import {providerAnalytics} from "./provider-analytics.mjs";
 // Owner-only status and cached aggregate reporting. Never invokes provider writes.
 const reply=(status,data)=>({status,data});
 const states=['queued','claimed','in_progress','completed','blocked','failed','approval_required'];
@@ -29,6 +30,6 @@ export async function systemHealth(request,env,now=Math.floor(Date.now()/1000)){
     try{const data=validateSnapshot(r.source,JSON.parse(r.payload));if(data)snapshots[r.source]={state:now-r.observed_at>3600?'stale_snapshot':'snapshot',observedAt:r.observed_at,...data};}catch{}
    }
   }
-  return reply(200,{readAt:now,commandCounts,pendingApprovals:pending.n,runtimeSchema:runtime,lastRun:last?.lastRun??null,recordedRuns:last?.attempts??0,snapshots,scope:'Recorded database state; not a runner heartbeat, external uptime check or real-time provider report.'});
+  return reply(200,{readAt:now,commandCounts,pendingApprovals:pending.n,runtimeSchema:runtime,lastRun:last?.lastRun??null,recordedRuns:last?.attempts??0,snapshots,providerReports:await providerAnalytics(db,now).catch(()=>({})),scope:'Recorded database state; not a runner heartbeat, external uptime check or real-time provider report.'});
  }catch{return reply(503,{error:'System status unavailable'});}
 }
