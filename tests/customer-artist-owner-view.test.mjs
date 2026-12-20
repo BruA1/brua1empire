@@ -83,6 +83,11 @@ test("media service lock hides all upload and sharing controls",async()=>{
 test("connected owner has native tracks and can upload with rights or set sharing",async()=>{
  const {get,calls}=await open({name:"Nova",genre:"Rock",visible:false},{mediaReady:true,existingTrack:true});
  assert.equal(get("artist-media-editor").hidden,true);
+ assert.equal(get("artist-add-track").hidden,false);
+ assert.equal(get("artist-add-track").disabled,false);
+ await get("artist-add-track").events.click();
+ assert.equal(get("artist-media-editor").hidden,false);
+ assert.equal(get("artist-add-track").attrs["aria-expanded"],"true");
  assert.equal(get("artist-tracks-empty").hidden,true);
  get("artist-edit").events.click();
  assert.equal(get("artist-media-editor").hidden,false);
