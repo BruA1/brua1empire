@@ -2,6 +2,18 @@
 const professionGroups={"Music":{"musician":"Musician","vocalist":"Vocalist / singer","producer":"Music producer","songwriter":"Songwriter","ghostwriter":"Music ghostwriter","audio_engineer":"Audio engineer","dj":"DJ","recording_studio":"Recording studio","video_creator":"Music video creator","artist":"Recording artist"}};
 const professionLabels=professionGroups.Music;
 function node(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
+;(function publicDirectory(){
+ const status=document.getElementById("public-directory-status"),grid=document.getElementById("public-directory-grid"),more=document.getElementById("public-directory-more");
+ if(!status||!grid||!more)return;
+ let page=0,busy=false;
+ async function load(){if(busy)return;busy=true;more.disabled=true;
+  try{const r=await fetch("/api/customer/artist-directory?page="+page,{cache:"no-store",credentials:"omit"});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.artists))throw Error();
+   for(const a of d.artists){if(typeof a.name!=="string"||typeof a.genre!=="string"||typeof a.bio!=="string")continue;const card=node("article","","profile");card.append(node("h3",a.name),node("p",a.genre,"role"));if(a.bio)card.append(node("p",a.bio));grid.append(card);}
+   status.textContent=grid.children.length?"":"No artists are listed yet. You can opt in from your profile.";
+   more.hidden=!d.more;if(d.more)page++;
+  }catch{status.textContent="The artist directory is temporarily unavailable. Try again shortly.";}finally{busy=false;more.disabled=false;}}
+ more.addEventListener("click",load);void load();
+})();
 /* Actual membership flow; only enabled after server reports the relevant release flags. */
 (async function(){
  const API="https://brua1-music-network.a1productions0527.workers.dev";
