@@ -5,7 +5,12 @@ const actions=new Set(["dashboard_review","dashboard_fix","status_report","direc
 const result=(status,data)=>({status,data}),bad=(status,error)=>result(status,{error});
 const q=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const projection="id,request_id AS requestId,recipient,action,instructions,created_at AS createdAt,created_at AS updatedAt";
-export async function hasOwnerInbox(db){return !!db&&!!await q(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='os_owner_inbox'").first();}
+const schema=Object.freeze(["CREATE TABLE IF NOT EXISTS os_owner_inbox (\n id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, recipient TEXT NOT NULL,\n action TEXT NOT NULL CHECK(action IN('dashboard_review','dashboard_fix','status_report','direct_command')),\n instructions TEXT NOT NULL, created_at INTEGER NOT NULL\n)","CREATE INDEX IF NOT EXISTS os_owner_inbox_created ON os_owner_inbox(created_at DESC,id DESC)"]);
+async function initializeInbox(db){
+ const results=await db.batch(schema.map(sql=>db.prepare(sql)));
+ if(results.length!==schema.length||results.some(r=>!r.success))throw Error('Inbox initialization failed');
+}
+async function hasOwnerInbox(db){return !!db&&!!await q(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='os_owner_inbox'").first();}
 async function body(request){
  if(request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()!=="application/json")return null;
  const reader=request.body?.getReader();if(!reader)return null;let n=0,s="";const d=new TextDecoder("utf-8",{fatal:true});
@@ -16,8 +21,8 @@ export async function ownerInbox(request,env,origin,now=Math.floor(Date.now()/10
  if(request.headers.get("Sec-Fetch-Site")==="cross-site"||(request.method==="POST"&&request.headers.get("Origin")!==origin))return bad(403,"Origin not allowed");
  const db=env.COMMAND_DB;if(env.OS_COMMANDS_ENABLED!=="true"||!db||db===env.NETWORK_DB)return bad(503,"Inbox unavailable");
  try{
-  if(!(await hasOwnerInbox(db)))return bad(503,"Inbox not installed");
   if(request.method==="GET"){
+   if(!(await hasOwnerInbox(db)))return result(200,{commands:[],delivery:"saved_only"});
    const items=await q(db,"SELECT "+projection+" FROM os_owner_inbox ORDER BY created_at DESC,id DESC LIMIT 50").all();
    return result(200,{commands:items.results.map(publicRow),delivery:"saved_only"});
   }
@@ -26,6 +31,8 @@ export async function ownerInbox(request,env,origin,now=Math.floor(Date.now()/10
   if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).sort().join(",")!=="action,instructions,recipient,requestId"||!Object.hasOwn(inboxRecipients,x.recipient)||!actions.has(x.action)||typeof x.requestId!=="string"||!uuid.test(x.requestId)||typeof x.instructions!=="string")return bad(400,"Invalid command");
   const detail=x.instructions.trim();
   if(!detail||detail.length>2000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(detail)||/-----BEGIN |\b(?:Bearer\s+\S+|gh[pousr]_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]{16,}|(?:password|api[_ -]?key|secret|token)\s*[:=]\s*\S+)/i.test(detail))return bad(400,"Invalid command: do not include credentials");
+  // Provision only after the owner and same-origin command have been validated.
+  if(!(await hasOwnerInbox(db)))await initializeInbox(db);
   const requestId=x.requestId.toLowerCase();
   const find=()=>q(db,"SELECT "+projection+" FROM os_owner_inbox WHERE request_id=?",requestId).first();
   let row=await find();
