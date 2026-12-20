@@ -65,7 +65,7 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
  try{
   const r=await fetch(API+"/health",{cache:"no-store"});if(!r.ok)return;health=await r.json();
   if(!health.memberApiEnabled)return;
-  if(!health.publicBetaEnabled && !health.inviteAuthEnabled && !health.billingEnabled && !token){
+  if(!health.publicBetaEnabled && !health.inviteAuthEnabled && !health.billingEnabled){
    const notice=by("network-launch-notice");
    if(location.hash==="#member-account")notice.scrollIntoView({block:"center"});
    return;
