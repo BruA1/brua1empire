@@ -12,10 +12,11 @@ async function artistProfile(db,token,now,input){
  const member=await artistOwner(db,token,now);
  if(!member)return response(401,{error:"Sign in to edit your artist profile"});
  if(input!==undefined){
-  if(Object.keys(input).some(k=>!["name","genre","bio"].includes(k)))return response(400,{error:"Unexpected profile field"});
+  if(Object.keys(input).some(k=>!["name","genre","bio","visible"].includes(k)))return response(400,{error:"Unexpected profile field"});
   const name=profileText(input.name,1,60),genre=profileText(input.genre,1,40),bio=profileText(input.bio,0,500);
+  if(input.visible!==undefined&&typeof input.visible!=="boolean")return response(422,{error:"Choose whether to publish your artist profile"});
   if(name===null||genre===null||bio===null)return response(422,{error:"Enter an artist name and genre, and keep your bio within 500 characters"});
-  const z=await db.prepare("INSERT INTO listening_artists(member_id,name,genre,bio,visible) SELECT ?,?,?,?,0 WHERE EXISTS(SELECT 1 FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.member_id=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0) ON CONFLICT(member_id) DO UPDATE SET name=excluded.name,genre=excluded.genre,bio=excluded.bio").bind(member.id,name,genre,bio,hash(token),member.id,now).run();
+  const z=await db.prepare("INSERT INTO listening_artists(member_id,name,genre,bio,visible) SELECT ?,?,?,?,COALESCE(?,0) WHERE EXISTS(SELECT 1 FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.member_id=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0) ON CONFLICT(member_id) DO UPDATE SET name=excluded.name,genre=excluded.genre,bio=excluded.bio,visible=COALESCE(?,listening_artists.visible)").bind(member.id,name,genre,bio,input.visible===undefined?null:Number(input.visible),hash(token),member.id,now,input.visible===undefined?null:Number(input.visible)).run();
   if(z.meta?.changes!==1)return response(401,{error:"Your sign-in expired; sign in again"});
  }
  const saved=await db.prepare("SELECT name,genre,bio,visible FROM listening_artists WHERE member_id=?").bind(member.id).first();
@@ -60,7 +61,8 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  if(env.CUSTOMER_AUTH_ENABLED!=="true"||env.CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED!=="true"||!env.NETWORK_DB||!env.CUSTOMER_TURNSTILE_SITE_KEY||!env.CUSTOMER_TURNSTILE_SECRET||typeof env.CUSTOMER_AUTH_EMAIL?.send!=="function")return response(503,{error:"Customer accounts are not open yet"});
  const db=env.NETWORK_DB;
  if(request.headers.has("Authorization"))return response(403,{error:"Customer cookie required"});
- if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true,privateArtistProfile:true});
+ if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true,privateArtistProfile:true,publicArtistDirectory:true});
+ if(request.method==="GET"&&p==="/api/customer/artist-directory"){try{const raw=u.searchParams.get("page")??"0";if(!/^\d{1,4}$/.test(raw))return response(400,{error:"Invalid directory page"});const q=await db.prepare("SELECT p.name,p.genre,p.bio FROM listening_artists p JOIN network_members m ON m.id=p.member_id JOIN network_password_accounts a ON a.member_id=p.member_id LEFT JOIN listening_profile_holds h ON h.member_id=p.member_id WHERE p.visible=1 AND m.status=\'ACTIVE\' AND a.verified_at>0 AND h.member_id IS NULL ORDER BY p.name COLLATE NOCASE,p.member_id LIMIT 25 OFFSET ?").bind(Number(raw)*24).all();const rows=q.results??[];return response(200,{artists:rows.slice(0,24),more:rows.length>24});}catch{return response(503,{error:"Directory temporarily unavailable"});}}
  const token=sessionFrom(request);
  if(request.method==="GET"&&p==="/api/customer/artist-profile"){try{return await artistProfile(db,token,now)}catch{return response(503,{error:"Artist profile unavailable"})}}
  if(request.method==="GET"&&p==="/api/customer/me"){
