@@ -167,7 +167,7 @@ test("closed community never offers old keys, even with a stale session", async(
  for(const token of ["","old-session"]){
   let scrolled=false;const elements=new Map(),requests=[];
   function get(id){if(!elements.has(id))elements.set(id,{hidden:id==="member-account",value:"",children:[],dataset:{},addEventListener(){},setAttribute(){},append(...xs){this.children.push(...xs)},prepend(...xs){this.children.unshift(...xs)},replaceChildren(...xs){this.children=xs},scrollIntoView(){if(id==="network-launch-notice")scrolled=true}});return elements.get(id);}
-  await new Script(js).runInNewContext({document:{getElementById:get,createElement:()=>get(Symbol())},location:{search:"?channel=general",hash:"#member-account"},URLSearchParams,sessionStorage:{getItem:()=>token},fetch:async url=>{requests.push(url);return {ok:true,json:async()=>({memberApiEnabled:true,billingEnabled:false,inviteAuthEnabled:false,publicBetaEnabled:false})}}});
+  await new Script(js).runInNewContext({document:{getElementById:get,createElement:()=>get(Symbol())},location:{search:"?channel=general",hash:"#member-account",replace(){}},URLSearchParams,sessionStorage:{getItem:()=>token},fetch:async url=>{requests.push(url);return {ok:true,json:async()=>({memberApiEnabled:true,billingEnabled:false,inviteAuthEnabled:false,publicBetaEnabled:false})}}});
   assert.equal(get("member-account").hidden,true);
   assert.equal(get("account-controls").children.length,0);
   assert.equal(scrolled,true);
