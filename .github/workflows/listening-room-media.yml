@@ -1,0 +1,19 @@
+name: Listening Room media pilot gates
+on:
+  pull_request:
+    paths:
+      - 'workers/brua1-music-network/listening-*.mjs'
+      - 'workers/brua1-music-network/listening-schema.sql'
+      - 'tests/listening-room-api.test.mjs'
+      - '.github/workflows/listening-room-media.yml'
+permissions:
+  contents: read
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/listening-room-api.test.mjs
