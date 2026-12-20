@@ -1,3 +1,4 @@
+import {dispatchOwner} from "./coo-dispatch.mjs";
 import {googleRealtime} from "./google-realtime.mjs";
 import {authorized} from "./auth.mjs";
 import {registry} from "./registry.mjs";
@@ -17,6 +18,7 @@ export async function route(request,env,opts={}){
  if(typeof origin!=="string"||!/^https:\/\/(?:admin\.brua1\.com|brua1-owner-admin\.[a-z0-9-]+\.workers\.dev)$/.test(origin)||url.origin!==origin)return json({error:"Not found"},404);
  if(!await authorized(request,env,opts))return json({error:"Owner sign-in required"},403);
  if(url.pathname==="/api/google-realtime"){const result=await googleRealtime(request,env,opts.googleRealtime??{});return json(result.data,result.status);}
+ if(url.pathname==="/api/coo-dispatch"){const result=await dispatchOwner(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/owner-inbox"){const result=await ownerInbox(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/community-operations"){const result=await communityOperations(request,env);return json(result.data,result.status);}
  if(url.pathname==="/api/commands"||url.pathname.startsWith("/api/commands/")){if(request.method==="POST"&&env.OS_OWNER_INBOX_ENABLED==="true")return json({error:"Use the current owner inbox for new commands"},405);if(request.method==="POST"&&env.COMMAND_DB){try{if(await hasOwnerInbox(env.COMMAND_DB))return json({error:"Use the current owner inbox for new commands"},405);}catch{return json({error:"Command service unavailable"},503);}}const result=await commands(request,env,origin);return json(result.data,result.status);}
