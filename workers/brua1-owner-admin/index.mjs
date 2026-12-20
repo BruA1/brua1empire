@@ -17,7 +17,7 @@ export async function route(request,env,opts={}){
  if(!await authorized(request,env,opts))return json({error:"Owner sign-in required"},403);
  if(url.pathname==="/api/owner-inbox"){const result=await ownerInbox(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/community-operations"){const result=await communityOperations(request,env);return json(result.data,result.status);}
- if(url.pathname==="/api/commands"||url.pathname.startsWith("/api/commands/")){if(request.method==="POST"&&env.COMMAND_DB){try{if(await hasOwnerInbox(env.COMMAND_DB))return json({error:"Use the current owner inbox for new commands"},405);}catch{return json({error:"Command service unavailable"},503);}}const result=await commands(request,env,origin);return json(result.data,result.status);}
+ if(url.pathname==="/api/commands"||url.pathname.startsWith("/api/commands/")){if(request.method==="POST"&&env.OS_OWNER_INBOX_ENABLED==="true")return json({error:"Use the current owner inbox for new commands"},405);if(request.method==="POST"&&env.COMMAND_DB){try{if(await hasOwnerInbox(env.COMMAND_DB))return json({error:"Use the current owner inbox for new commands"},405);}catch{return json({error:"Command service unavailable"},503);}}const result=await commands(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/approval-intake"){const result=await approvalIntake(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/approvals"){const result=await approvals(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/system-health"){const result=await systemHealth(request,env);return json(result.data,result.status);}
