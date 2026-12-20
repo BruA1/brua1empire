@@ -17,7 +17,7 @@ const derive=async(password,salt)=>{try{return await new Promise((resolve,reject
 const reject=(status,error)=>({status,data:{error}});
 const ok=(data,status=200)=>({status,data});
 export function passwordReady(env){return env.NETWORK_PASSWORD_AUTH_ENABLED==="true"&&typeof env.NETWORK_AUTH_EMAIL?.send==="function";}
-export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="network",formatEmail=null){
+export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="network",formatEmail=null,beforeDelivery=null){
  const email=emailOf(input.email),purpose=input.purpose;
  if(!email||!["signup","upgrade","reset"].includes(purpose)||((purpose==="upgrade")!==!!memberId))return reject(400,"Invalid email or request");
  if(!passwordReady(env))return reject(503,"Email verification is unavailable");
@@ -30,6 +30,7 @@ export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="ne
  const linked=purpose==="upgrade"?await first(db,"SELECT member_id FROM network_password_accounts WHERE member_id=?",memberId):null;
  const eligible=purpose==="reset"?!!existing:!existing&&!linked;
  if(eligible){
+  if(beforeDelivery)await beforeDelivery(id,now+900);
   try{await env.NETWORK_AUTH_EMAIL.send({from:"accounts@brua1.com",to:email,...(formatEmail?formatEmail(code):{subject:"Your BruA1 verification code",text:"Enter this code on BruA1.com within 15 minutes. Do not share it with anyone.\n\n"+code+"\n\nIf you did not request this code, ignore this message."})});}
   catch{return reject(503,"Verification email could not be sent");}
  }
@@ -45,14 +46,35 @@ export async function customerRegister(db,input,now){
  if(!email||!validPassword(input.password)||!name||name.length>80||input.acceptedTerms!==true||input.termsVersion!==CUSTOMER_TERMS)return reject(400,"Valid email, password, name and consent required");
  const proof=await challenge(db,email,"signup",input.emailCode,now,null,"customer");
  if(!proof)return reject(400,"Invalid or expired verification code");
- const id=crypto.randomUUID(),salt=random(16),digest=await derive(input.password,salt),sessionToken=random(),expiresAt=now+43200;
- const rows=await db.batch([
-  stmt(db,"INSERT INTO network_members(id,display_name,status,created_at) SELECT ?,?,'ACTIVE',? WHERE NOT EXISTS(SELECT 1 FROM network_password_accounts WHERE email=?) AND EXISTS(SELECT 1 FROM network_email_challenges WHERE id=? AND used_at IS NULL AND expires_at>?)",id,name,now,email,proof.id,now),
+ const salt=random(16),digest=await derive(input.password,salt);
+ return finishCustomerRegistration(db,{email,name,salt,digest,proofId:proof.id},now);
+}
+const pendingHash=v=>scopedHash("pending-signup:"+v,"customer");
+export async function beginCustomerSignup(db,env,input,now,ip,formatEmail){
+ const email=emailOf(input.email),name=typeof input.displayName==="string"?input.displayName.trim():"";
+ if(!email||!validPassword(input.password)||!name||name.length>80||input.acceptedTerms!==true||input.termsVersion!==CUSTOMER_TERMS)return reject(400,"Valid email, password, name and consent required");
+ const browser=random();
+ await stmt(db,"DELETE FROM customer_pending_signups WHERE expires_at<=?",now).run();
+ const r=await emailChallenge(db,env,{email,purpose:"signup"},now,ip,null,"customer",formatEmail,async(id,expires)=>{const salt=random(16),digest=await derive(input.password,salt);await stmt(db,"INSERT INTO customer_pending_signups(challenge_id,browser_hash,display_name,password_hash,salt,expires_at) VALUES(?,?,?,?,?,?)",id,pendingHash(browser),name,digest,salt,expires).run();});
+ return {...r,browser};
+}
+export async function completeCustomerSignup(db,code,browser,now){
+ if(!validCode(code)||!validCode(browser))return reject(409,"Open this link in the browser where you signed up, or finish signup below");
+ const r=await first(db,"SELECT p.challenge_id,p.display_name,p.password_hash,p.salt,c.email FROM customer_pending_signups p JOIN network_email_challenges c ON c.id=p.challenge_id WHERE p.browser_hash=? AND p.expires_at>? AND c.code_hash=? AND c.purpose='signup' AND c.member_id IS NULL AND c.used_at IS NULL AND c.expires_at>?",pendingHash(browser),now,scopedHash(code,"customer"),now);
+ if(!r)return reject(409,"This link can’t sign you in automatically. Finish signup below or request a new link");
+ return finishCustomerRegistration(db,{email:r.email,name:r.display_name,salt:r.salt,digest:r.password_hash,proofId:r.challenge_id,pending:true},now);
+}
+async function finishCustomerRegistration(db,{email,name,salt,digest,proofId,pending=false},now){
+ const id=crypto.randomUUID(),sessionToken=random(),expiresAt=now+43200;
+ const queries=[
+  stmt(db,"INSERT INTO network_members(id,display_name,status,created_at) SELECT ?,?,'ACTIVE',? WHERE NOT EXISTS(SELECT 1 FROM network_password_accounts WHERE email=?) AND EXISTS(SELECT 1 FROM network_email_challenges WHERE id=? AND used_at IS NULL AND expires_at>?)",id,name,now,email,proofId,now),
   stmt(db,"INSERT INTO network_password_accounts(member_id,email,password_hash,salt,verified_at,updated_at) SELECT id,?,?,?,?,? FROM network_members WHERE id=?",email,digest,salt,now,now,id),
   stmt(db,"INSERT INTO customer_account_consents(member_id,terms_version,accepted_at) SELECT id,?,? FROM network_members WHERE id=?",CUSTOMER_TERMS,now,id),
   stmt(db,"INSERT INTO network_sessions(token_hash,member_id,expires_at) SELECT ?,id,? FROM network_members WHERE id=?",scopedHash(sessionToken,"customer"),expiresAt,id),
-  stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE id=? AND EXISTS(SELECT 1 FROM network_members WHERE id=?)",now,proof.id,id)
- ]);
+  stmt(db,"UPDATE network_email_challenges SET used_at=? WHERE id=? AND EXISTS(SELECT 1 FROM network_members WHERE id=?)",now,proofId,id)
+ ];
+ if(pending)queries.push(stmt(db,"DELETE FROM customer_pending_signups WHERE challenge_id=? AND EXISTS(SELECT 1 FROM network_members WHERE id=?)",proofId,id));
+ const rows=await db.batch(queries);
  if(rows[0]?.meta?.changes!==1)return reject(409,"Registration unavailable; sign in or request a new code");
  if(rows.some(r=>r.meta?.changes!==1))throw Error("Registration incomplete");
  return ok({sessionToken,expiresAt},201);
