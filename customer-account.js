@@ -10,14 +10,71 @@
  function ready(){submit.disabled=busy||!proof||(linkSignup()&&resumeFromMail&&!confirmation);send.disabled=busy||!proof;}
  function resetChallenge(){proof="";if(widget!==null)window.turnstile.reset(widget);ready();}
  function setMode(next){if(busy)return;mode=next;const signup=mode==="signup",link=mode==="link",code=mode!=="login";d("legacy-wrap").hidden=!link;d("legacy-key").required=link;d("legacy-key").value="";d("account-actions").hidden=linkSignup()&&resumeFromMail;d("signup-reopen-help").hidden=!(linkSignup()&&resumeFromMail&&!confirmation);d("form-title").textContent=finishing()?"Finish creating your account":signup?"Create account":link?"Link existing membership":code?"Reset password":"Sign in";submit.textContent=finishing()?"Finish signup":signup?"Create account":link?"Link membership":code?"Save new password":"Sign in";d("name-wrap").hidden=!signup;d("display-name").required=signup;d("code-wrap").hidden=!code||linkSignup();d("code-label").hidden=linkSignup();d("email-code").required=code&&!linkSignup();d("send-code").textContent=linkSignup()?"Send confirmation link":"Send email code";d("email-instructions").textContent=linkSignup()?"Enter your email and select Send confirmation link. Open the link from BruA1 to finish signing up.":"Request a verification code, then complete a fresh security check to continue.";d("signup-link-help").hidden=!linkSignup()||!confirmation;d("confirm-wrap").hidden=!code;d("confirm-password").required=code;d("terms-wrap").hidden=!(signup||link);d("terms").required=signup||link;d("password").autocomplete=code?"new-password":"current-password";d("password").value="";d("confirm-password").value="";d("email-code").value="";d("terms").checked=false;status.textContent="";resetChallenge();}
- async function showAccount(){const x=await call("me");d("customer-name").textContent=x.customer.displayName;d("customer-email").textContent=x.customer.email;d("entry").hidden=true;d("dashboard").hidden=false;d("availability").textContent="Signed in securely.";form.reset();if(!community)await loadLibrary();else if(config?.privateArtistProfile){try{renderArtist(await call("artist-profile"));}catch{d("artist-status").textContent="Your profile couldn’t load. Reload this page to try again.";d("artist-profile").hidden=false;}}return true;}
+ async function showAccount(){const x=await call("me");d("customer-name").textContent=x.customer.displayName;d("customer-email").textContent=x.customer.email;d("entry").hidden=true;d("dashboard").hidden=false;d("availability").textContent="Signed in securely.";form.reset();if(!community)await loadLibrary();else if(config?.privateArtistProfile){try{renderArtist(await call("artist-profile"));if(artistState?.profile)await loadArtistMedia({quiet:true});}catch{d("artist-status").textContent="Your profile couldn’t load. Reload this page to try again.";d("artist-profile").hidden=false;}}return true;}
  let artistState=null;
+ const mediaRoot="/api/listening-room",idPattern=/^[A-Za-z0-9_-]{1,100}$/;
+ let artistMedia=null, artistMediaRead=0, mediaBusy=false, photoRevision=0;
+ function mediaError(status){return ({401:"Your session expired. Sign in again to continue.",403:"Your account can’t make that change right now.",404:"This file is no longer available.",409:"The change conflicts with an existing file or limit. Reload your profile to check.",413:"That file is too large.",415:"That file format isn’t supported.",422:"Check your track details or file, then try again.",429:"Too many requests. Wait a few minutes before trying again.",503:"Photo and music uploads are unavailable right now."})[status]||"The media request couldn’t finish. Try again.";}
+ async function mediaCall(path,{method="GET",body,headers={}}={}){const r=await fetch(mediaRoot+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers:method==="GET"?headers:{"X-BruA1-Action":"1","X-BruA1-Request":"1",...headers},...(body===undefined?{}:{body})});if(!r.ok){const err=Error(mediaError(r.status));err.http=r.status;throw err;}return method==="GET"?r.json():null;}
+ const artistNode=(tag,msg,cls)=>{const e=document.createElement(tag);if(msg!=null)e.textContent=msg;if(cls)e.className=cls;return e;};
+ function syncArtistMediaEditor(){d("artist-media-editor").hidden=!artistMedia?.artist||d("artist-form").hidden;}
+ function renderArtistMedia(){
+  const a=artistMedia?.artist,photo=d("artist-owner-photo"),list=d("artist-owner-track-list"),manage=d("artist-track-management"),empty=d("artist-tracks-empty");const tracks=artistMedia?.tracks||[];
+  list.replaceChildren();manage.replaceChildren();empty.hidden=tracks.length>0;empty.textContent=artistMedia?(a?"No tracks uploaded yet.":"Save your profile before uploading tracks."):"Photo and music uploads aren’t available here yet.";
+  if(a?.hasPhoto&&idPattern.test(a.id||"")){
+   const source=mediaRoot+"/artists/"+encodeURIComponent(a.id)+"/photo"+(photoRevision?"?v="+photoRevision:"");
+   if(photo.getAttribute("src")!==source){photo.hidden=true;d("artist-owner-initials").hidden=false;photo.src=source;}
+  }else{photo.hidden=true;photo.removeAttribute("src");d("artist-owner-initials").hidden=false;}
+  d("artist-media-share").checked=artistMedia?.mediaShared===true;
+  for(const track of tracks){
+   const row=artistNode("article",null,"artist-media-track"),title=artistNode("strong",track.title),summary=artistNode("p",track.genre,"muted");
+   const audio=artistNode("audio");audio.controls=true;audio.preload="none";audio.src=mediaRoot+"/tracks/"+encodeURIComponent(track.id)+"/audio";audio.setAttribute("aria-label","Play "+track.title);audio.addEventListener("error",()=>{if(audio.error)summary.textContent="This track couldn’t play. Sign in again or retry later.";});
+   row.append(title,summary,audio);list.append(row);
+   const control=artistNode("div",null,"artist-media-track"),b=artistNode("button","Remove "+track.title,"artist-button-secondary");b.type="button";
+   b.addEventListener("click",async()=>{if(mediaBusy||!window.confirm("Remove this track from your profile?"))return;await changeArtistMedia(b,"Removing track…","Track removed.",()=>mediaCall("/tracks/"+encodeURIComponent(track.id),{method:"DELETE"}));});control.append(b);manage.append(control);
+  }
+  syncArtistMediaEditor();
+ }
+ async function loadArtistMedia({quiet=false}={}){
+  const read=++artistMediaRead;
+  try{
+   const x=await mediaCall("/me");
+   if(read!==artistMediaRead)return false;
+   if(typeof x?.mediaShared!=="boolean"||!Array.isArray(x.tracks)||(!x.artist&&x.tracks.length))throw Error("The media service returned incomplete data.");
+   if(x.artist&&(!idPattern.test(x.artist.id||"")||typeof x.artist.hasPhoto!=="boolean"))throw Error("The media service returned incomplete artist data.");
+   const tracks=x.tracks.filter(t=>t&&idPattern.test(t.id||"")&&typeof t.title==="string"&&typeof t.genre==="string");
+   artistMedia={artist:x.artist||null,tracks,mediaShared:x.mediaShared};
+   renderArtistMedia();return Boolean(artistMedia.artist);
+  }catch(err){if(read!==artistMediaRead)return false;artistMedia=null;renderArtistMedia();if(!quiet)d("artist-status").textContent=err.message;return false;}
+ }
+ async function changeArtistMedia(button,progress,success,change){
+  if(mediaBusy||!artistMedia?.artist)return;
+  const msg=d("artist-media-status");mediaBusy=true;button.disabled=true;d("artist-save").disabled=true;d("artist-cancel").disabled=true;msg.textContent=progress;
+  try{
+   await change();
+   if(await loadArtistMedia({quiet:true})){msg.textContent=success;d("artist-status").textContent=success;}
+   else d("artist-status").textContent="Your change was submitted. Reload your profile to confirm it before trying again.";
+  }catch(err){msg.textContent=err.message;}
+  finally{button.disabled=false;d("artist-save").disabled=false;d("artist-cancel").disabled=false;mediaBusy=false;}
+ }
+ function artistFile(input,formats,maxMB){
+  const f=input.files?.[0];if(!f||!f.size)throw Error("Choose a nonempty file.");
+  const ext=f.name.split(".").pop().toLowerCase();const mime=Object.hasOwn(formats,ext)?formats[ext]:null;if(!mime)throw Error("Choose one of the listed file formats.");
+  if(f.size>maxMB*1024*1024)throw Error("Choose a file up to "+maxMB+" MB.");
+  return {body:f.slice(0,f.size,mime),type:mime};
+ }
+ const imageTypes={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp"},audioTypes={mp3:"audio/mpeg",wav:"audio/wav"};
+ d("artist-owner-photo").addEventListener("load",()=>{const photo=d("artist-owner-photo");if(!artistMedia?.artist?.hasPhoto)return;photo.hidden=false;d("artist-owner-initials").hidden=true;});
+ d("artist-owner-photo").addEventListener("error",()=>{d("artist-owner-photo").hidden=true;d("artist-owner-initials").hidden=false;});
+ d("artist-photo-form").addEventListener("submit",async e=>{e.preventDefault();if(!e.target.reportValidity())return;await changeArtistMedia(d("artist-photo-save"),"Uploading photo…","Profile photo uploaded.",async()=>{const file=artistFile(d("artist-photo-file"),imageTypes,3);await mediaCall("/me/photo",{method:"PUT",body:file.body,headers:{"Content-Type":file.type}});photoRevision=Date.now();e.target.reset();});});
+ d("artist-track-form").addEventListener("submit",async e=>{e.preventDefault();if(!e.target.reportValidity())return;await changeArtistMedia(d("artist-track-save"),"Uploading track…","Track uploaded.",async()=>{const name=d("artist-track-title").value.trim(),genre=d("artist-track-genre").value.trim();if(!name||!genre||!d("artist-track-rights").checked)throw Error("Add a title and genre and confirm permission to share.");const file=artistFile(d("artist-track-file"),audioTypes,20);await mediaCall("/tracks",{method:"POST",body:file.body,headers:{"Content-Type":file.type,"X-BruA1-Title":encodeURIComponent(name),"X-BruA1-Genre":encodeURIComponent(genre),"X-BruA1-Rights":"yes"}});e.target.reset();});});
+ d("artist-media-sharing-form").addEventListener("submit",async e=>{e.preventDefault();await changeArtistMedia(d("artist-media-sharing-save"),"Saving sharing…","Media sharing saved.",()=>mediaCall("/me/sharing",{method:"PUT",body:JSON.stringify({shared:d("artist-media-share").checked}),headers:{"Content-Type":"application/json"}}));});
  function fillArtistEditor(){const p=artistState?.profile;d("artist-name").value=p?.name??artistState?.defaultName??"";d("artist-genre").value=p?.genre??"";d("artist-bio").value=p?.bio??"";d("artist-sharing").hidden=!config?.publicArtistDirectory;d("artist-visible").checked=!!p?.visible;}
- function setArtistEditor(open,focus=false){const saved=!!artistState?.profile;d("artist-owner-view").hidden=!saved;d("artist-editor").hidden=!open;d("artist-form").hidden=!open;d("artist-edit").hidden=!saved;d("artist-edit").setAttribute("aria-expanded",String(open));d("artist-cancel").hidden=!saved;d("artist-editor-title").textContent=saved?"Edit artist profile":"Set up your artist profile";if(open){fillArtistEditor();if(focus)d("artist-name").focus();}else if(focus&&saved)d("artist-edit").focus();}
+ function setArtistEditor(open,focus=false){const saved=!!artistState?.profile;d("artist-owner-view").hidden=!saved;d("artist-editor").hidden=!open;d("artist-form").hidden=!open;d("artist-edit").hidden=!saved;d("artist-edit").setAttribute("aria-expanded",String(open));d("artist-cancel").hidden=!saved;syncArtistMediaEditor();d("artist-editor-title").textContent=saved?"Edit artist profile":"Set up your artist profile";if(open){fillArtistEditor();if(focus)d("artist-name").focus();}else if(focus&&saved)d("artist-edit").focus();}
  function renderArtist(x,{saved=false}={}){artistState=x;const p=x.profile;d("artist-profile").hidden=false;d("artist-guide").textContent=p?"Update the details on your profile. You can manage directory visibility below when it’s available.":"Save the basics first. Your profile starts private.";if(p){d("artist-owner-initials").textContent=(p.name||"A1").trim().split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]||"").join("").toUpperCase();d("artist-owner-name").textContent=p.name;d("artist-owner-genre").textContent=p.genre;d("artist-owner-bio").textContent=p.bio||"No bio added yet.";d("artist-owner-visibility").textContent=p.visible?"Listed in the public music directory.":"Private profile · only you can see it here.";}setArtistEditor(!p);d("artist-status").textContent=saved?"Artist profile saved.":"";if(saved&&p)d("artist-owner-name").focus({preventScroll:true});}
  d("artist-edit").addEventListener("click",()=>{d("artist-status").textContent="";setArtistEditor(true,true);});
- d("artist-cancel").addEventListener("click",()=>{if(d("artist-save").disabled)return;d("artist-status").textContent="";setArtistEditor(false,true);});
- d("artist-form").addEventListener("submit",async e=>{e.preventDefault();const b=d("artist-save"),c=d("artist-cancel"),s=d("artist-status");if(b.disabled||!e.target.reportValidity())return;b.disabled=true;c.disabled=true;s.textContent="Saving…";try{renderArtist(await call("artist-profile",{name:d("artist-name").value,genre:d("artist-genre").value,bio:d("artist-bio").value,...(config?.publicArtistDirectory?{visible:d("artist-visible").checked}:{})}),{saved:true});}catch(err){s.textContent=err.message;}finally{b.disabled=false;c.disabled=false;}});
+ d("artist-cancel").addEventListener("click",()=>{if(d("artist-save").disabled)return;d("artist-status").textContent="";d("artist-photo-form").reset();d("artist-track-form").reset();d("artist-media-status").textContent="";d("artist-media-share").checked=artistMedia?.mediaShared===true;setArtistEditor(false,true);});
+ d("artist-form").addEventListener("submit",async e=>{e.preventDefault();const b=d("artist-save"),c=d("artist-cancel"),s=d("artist-status");if(b.disabled||!e.target.reportValidity())return;b.disabled=true;c.disabled=true;s.textContent="Saving…";try{renderArtist(await call("artist-profile",{name:d("artist-name").value,genre:d("artist-genre").value,bio:d("artist-bio").value,...(config?.publicArtistDirectory?{visible:d("artist-visible").checked}:{})}),{saved:true});await loadArtistMedia({quiet:true});}catch(err){s.textContent=err.message;}finally{b.disabled=false;c.disabled=false;}});
  const orderKey="brua1-stripe-order-v1";
  let libraryBusy=false;
  async function commerce(action,body){if(location.origin!=="https://brua1.com")throw Error("Preview only");const r=await fetch("/api/stripe-product/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json","X-BruA1-Request":"1"},body:JSON.stringify(body)});if(!r.ok)throw Error("Order service unavailable");return r;}
