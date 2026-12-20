@@ -460,3 +460,38 @@ test('owner inbox cutover rejects new legacy commands even before initialization
  const r=await route(submit(sample()),{...envBase,OS_COMMANDS_ENABLED:'true',OS_OWNER_INBOX_ENABLED:'true'},opts);
  assert.equal(r.status,405);assert.match((await r.json()).error,/current owner inbox/);
 });
+
+test('COO health intake is a distinct authenticated status-only path; owner sees bounded and stale reports',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ const {cooStatusRoute}=await import('../workers/brua1-owner-admin/coo-status-gateway.mjs');
+ const origin='https://coo-status.example.invalid';
+ const tokenValue='z'.repeat(64);
+ const pin=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(tokenValue))),x=>x.toString(16).padStart(2,'0')).join('');
+ const gateway={COMMAND_DB:env.COMMAND_DB,COO_STATUS_ORIGIN:origin,COO_STATUS_TOKEN_SHA256:pin,OS_COO_STATUS_ENABLED:'true'};
+ const snapshot={observed_at:now,workers:[{worker_id:'sim-music-fixture',department:'music_production_content',status:'healthy',health:'stale',last_heartbeat:now-90,last_task_id:'LOCAL-FIXTURE-001',has_error:false}]};
+ const submitStatus=(data=snapshot,headers={},path='/status')=>new Request(origin+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tokenValue,...headers},body:JSON.stringify(data)});
+ assert.equal((await cooStatusRoute(submitStatus(),gateway,{now})).status,503);
+ let status=await (await route(req('/api/system-health'),env,opts)).json();assert.equal(status.cooEngine.state,'not_connected');
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-status-schema.sql',import.meta.url),'utf8'));
+ assert.equal((await cooStatusRoute(submitStatus(),{...gateway,OS_COO_STATUS_ENABLED:'false'},{now})).status,503);
+ assert.equal((await cooStatusRoute(submitStatus(snapshot,{Authorization:'Bearer '+'q'.repeat(64)}),gateway,{now})).status,403);
+ assert.equal((await cooStatusRoute(submitStatus(snapshot,{Origin:origin}),gateway,{now})).status,403);
+ assert.equal((await cooStatusRoute(submitStatus(snapshot,{},'/claim'),gateway,{now})).status,404);
+ assert.equal((await cooStatusRoute(submitStatus({...snapshot,workers:[{...snapshot.workers[0],last_error:'do not upload raw errors'}]}),gateway,{now})).status,400);
+ assert.equal((await cooStatusRoute(submitStatus({...snapshot,observed_at:now+61}),gateway,{now})).status,400);
+ assert.equal((await cooStatusRoute(submitStatus({...snapshot,observed_at:now-301}),gateway,{now})).status,400);
+ assert.equal((await cooStatusRoute(submitStatus(),gateway,{now})).status,200);
+ assert.equal((await cooStatusRoute(submitStatus(),gateway,{now})).status,200);
+ assert.equal((await cooStatusRoute(submitStatus({...snapshot,observed_at:now-1}),gateway,{now})).status,409);
+ assert.equal((await cooStatusRoute(submitStatus({...snapshot,workers:[]}),gateway,{now})).status,409);
+ assert.equal((await route(req('/api/system-health',''),env,opts)).status,403);
+ status=await (await route(req('/api/system-health'),env,opts)).json();
+ assert.equal(status.cooEngine.state,'snapshot');assert.equal(status.cooEngine.workers[0].health,'stale');
+ assert.equal(status.cooEngine.workers[0].last_task_id,'LOCAL-FIXTURE-001');
+ const stale=await (await route(req('/api/system-health'),env,opts)).json();
+ assert.equal(stale.cooEngine.observedAt,now);
+ const {systemHealth}=await import('../workers/brua1-owner-admin/system-health.mjs');
+ assert.equal((await systemHealth(req('/api/system-health'),env,now+901)).data.cooEngine.state,'stale_snapshot');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_commands').get().n,0);
+ const html=await (await route(req(),env,opts)).text();assert.match(html,/Local COO Engine/);assert.match(html,/coo-health-status/);
+});

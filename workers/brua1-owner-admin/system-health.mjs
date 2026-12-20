@@ -1,3 +1,4 @@
+import {validateCOOStatus} from "./coo-status-gateway.mjs";
 import {providerAnalytics} from "./provider-analytics.mjs";
 // Owner-only status and cached aggregate reporting. Never invokes provider writes.
 const reply=(status,data)=>({status,data});
@@ -9,6 +10,19 @@ export function validateSnapshot(source,data){
  if(!sources.includes(source)||!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).sort().join(',')!=='metrics,scope'||!clean(data.scope,300)||!Array.isArray(data.metrics)||data.metrics.length>40)return null;
  if(data.metrics.some(m=>!m||Object.keys(m).sort().join(',')!=='label,value'||!clean(m.label)||!(Number.isFinite(m.value)||(typeof m.value==='string'&&clean(m.value,160)))))return null;
  return {scope:data.scope,metrics:data.metrics.map(({label,value})=>({label,value}))};
+}
+// Observation age and each local worker heartbeat are separate; neither proves current uptime.
+async function cooHealth(db,now){
+ try{
+  if(!await table(db,'os_coo_engine_health'))return {state:'not_connected'};
+  const row=await db.prepare('SELECT observed_at,received_at,payload FROM os_coo_engine_health WHERE singleton=1').bind().first();
+  if(!row)return {state:'not_connected'};
+  const payload=JSON.parse(row.payload);
+  if(!payload||Array.isArray(payload)||Object.keys(payload).join(',')!=='workers')return {state:'unavailable'};
+  const data=validateCOOStatus({observed_at:row.observed_at,workers:payload.workers},now);
+  if(!data||!Number.isSafeInteger(row.received_at)||row.received_at<row.observed_at-60||row.received_at>now+60)return {state:'unavailable'};
+  return {state:now-row.observed_at>900?'stale_snapshot':'snapshot',observedAt:row.observed_at,receivedAt:row.received_at,workers:data.workers};
+ }catch{return {state:'unavailable'}}
 }
 export async function systemHealth(request,env,now=Math.floor(Date.now()/1000)){
  if(request.method!=='GET')return reply(405,{error:'Read-only status'});
@@ -30,6 +44,6 @@ export async function systemHealth(request,env,now=Math.floor(Date.now()/1000)){
     try{const data=validateSnapshot(r.source,JSON.parse(r.payload));if(data)snapshots[r.source]={state:now-r.observed_at>3600?'stale_snapshot':'snapshot',observedAt:r.observed_at,...data};}catch{}
    }
   }
-  return reply(200,{readAt:now,commandCounts,pendingApprovals:pending.n,runtimeSchema:runtime,lastRun:last?.lastRun??null,recordedRuns:last?.attempts??0,snapshots,providerReports:await providerAnalytics(db,now).catch(()=>({})),scope:'Recorded database state; not a runner heartbeat, external uptime check or real-time provider report.'});
+  return reply(200,{readAt:now,commandCounts,pendingApprovals:pending.n,runtimeSchema:runtime,lastRun:last?.lastRun??null,recordedRuns:last?.attempts??0,snapshots,cooEngine:await cooHealth(db,now),providerReports:await providerAnalytics(db,now).catch(()=>({})),scope:'Recorded database state; not a runner heartbeat, external uptime check or real-time provider report.'});
  }catch{return reply(503,{error:'System status unavailable'});}
 }

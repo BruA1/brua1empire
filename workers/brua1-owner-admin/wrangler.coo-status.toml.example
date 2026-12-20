@@ -1,0 +1,23 @@
+# Example only. Never deploy without the reviewed release and isolated QA.
+name = "brua1-coo-status"
+main = "coo-status-gateway.mjs"
+compatibility_date = "2026-12-20"
+workers_dev = false
+preview_urls = false
+
+[vars]
+OS_COO_STATUS_ENABLED = "false"
+COO_STATUS_ORIGIN = "https://REPLACE_WITH_APPROVED_STATUS_HOST"
+
+[observability]
+enabled = true
+[observability.traces]
+enabled = true
+
+[[d1_databases]]
+binding = "COMMAND_DB"
+database_name = "REPLACE_WITH_VERIFIED_COMMAND_DATABASE_NAME"
+database_id = "REPLACE_WITH_VERIFIED_COMMAND_DATABASE_ID"
+
+# Provision COO_STATUS_TOKEN_SHA256 separately; do not commit credentials.
+# No NETWORK_DB, AI, agent or command execution bindings.
