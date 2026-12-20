@@ -65,6 +65,11 @@ for(const name of Object.keys(channels)){const b=node("button","# "+name);b.type
  try{
   const r=await fetch(API+"/health",{cache:"no-store"});if(!r.ok)return;health=await r.json();
   if(!health.memberApiEnabled)return;
+  if(!health.publicBetaEnabled && !health.inviteAuthEnabled && !health.billingEnabled && !token){
+   const notice=by("network-launch-notice");
+   if(location.hash==="#member-account")notice.scrollIntoView({block:"center"});
+   return;
+  }
   account.hidden=false;by("member-signin-link").hidden=false;
   if(health.billingEnabled){config=await api("billing/config",undefined,false);by("membership-terms-link").href=config.termsUrl;billing.textContent="Sign in to subscribe. Recurring payment approval takes place on PayPal.";}
   const [a,access]=textInput("Private access key",true);access.autocomplete="current-password";
