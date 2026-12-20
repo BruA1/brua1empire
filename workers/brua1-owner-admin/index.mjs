@@ -6,7 +6,7 @@ import {approvals} from "./approvals.mjs";
 import {approvalIntake} from "./approval-intake.mjs";
 import {centralBrain} from "./central-brain.mjs";
 import {systemHealth} from "./system-health.mjs";
-import {ownerInbox,communityOperations,hasOwnerInbox} from "./owner-inbox.mjs";
+import {ownerInbox,communityOperations} from "./owner-inbox.mjs";
 const headers={"Cache-Control":"private, no-store, max-age=0","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow, noarchive","Permissions-Policy":"camera=(), microphone=(), geolocation=()","Cross-Origin-Resource-Policy":"same-origin"};
 const json=(data,status=200)=>Response.json(data,{status,headers});
 export async function route(request,env,opts={}){
@@ -17,7 +17,7 @@ export async function route(request,env,opts={}){
  if(!await authorized(request,env,opts))return json({error:"Owner sign-in required"},403);
  if(url.pathname==="/api/owner-inbox"){const result=await ownerInbox(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/community-operations"){const result=await communityOperations(request,env);return json(result.data,result.status);}
- if(url.pathname==="/api/commands"||url.pathname.startsWith("/api/commands/")){if(request.method==="POST"&&env.COMMAND_DB){try{if(await hasOwnerInbox(env.COMMAND_DB))return json({error:"Use the current owner inbox for new commands"},405);}catch{return json({error:"Command service unavailable"},503);}}const result=await commands(request,env,origin);return json(result.data,result.status);}
+ if(url.pathname==="/api/commands"||url.pathname.startsWith("/api/commands/")){if(request.method==="POST")return json({error:"Use the current owner inbox for new commands"},405);const result=await commands(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/approval-intake"){const result=await approvalIntake(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/approvals"){const result=await approvals(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/system-health"){const result=await systemHealth(request,env);return json(result.data,result.status);}
