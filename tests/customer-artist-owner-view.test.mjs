@@ -3,20 +3,22 @@ import fs from "node:fs";
 import test from "node:test";
 const html=fs.readFileSync(new URL("../customer-account.html",import.meta.url),"utf8");
 const js=fs.readFileSync(new URL("../customer-account.js",import.meta.url),"utf8");
-async function open(profile,{directory=true,community=true}={}){
+async function open(profile,{directory=true,community=true,mediaReady=false,existingTrack=false}={}){
  const elements=new Map(),calls=[];
- const get=id=>{if(!elements.has(id))elements.set(id,{id,hidden:new RegExp('id="'+id+'"[^>]*\\bhidden\\b').test(html),value:"",dataset:{},events:{},attrs:{},reportValidity:()=>true,focus(){this.focused=true},setAttribute(k,v){this.attrs[k]=v},addEventListener(k,fn){this.events[k]=fn},reset(){},replaceChildren(){}});return elements.get(id);};
+ const get=id=>{if(!elements.has(id))elements.set(id,{id,hidden:new RegExp('id="'+id+'"[^>]*\\bhidden\\b').test(html),value:"",dataset:{},events:{},attrs:{},getAttribute(k){return this.attrs[k]||null},removeAttribute(k){delete this.attrs[k];delete this[k];},append(){},reportValidity:()=>true,focus(){this.focused=true},setAttribute(k,v){this.attrs[k]=v},addEventListener(k,fn){this.events[k]=fn},reset(){},replaceChildren(){}});return elements.get(id);};
  function fetch(url,opts){
   const key=url.split("/").pop();calls.push({key,opts});
-  let data;
-  if(key==="config")data={enabled:true,privateArtistProfile:true,publicArtistDirectory:directory};
+  let data, status=200;
+  if(url==="/api/listening-room/me"){if(!mediaReady){status=503;data={error:"Locked"};}else data={artist:{id:"m1",name:"Nova",hasPhoto:false},mediaShared:false,tracks:existingTrack?[{id:"t1",title:"Sample WAV",genre:"Rock"}]:[]};}
+  else if(url.startsWith("/api/listening-room/")){data={};}
+  else if(key==="config")data={enabled:true,privateArtistProfile:true,publicArtistDirectory:directory};
   else if(key==="me")data={customer:{displayName:"Member",email:"private@example.com"}};
   else if(key==="artist-profile"){if(opts.body)profile=JSON.parse(opts.body);data={profile,defaultName:"Member"};}
   else throw Error("Unexpected "+url);
-  return Promise.resolve({ok:true,json:()=>Promise.resolve(data)});
+  return Promise.resolve({ok:status===200,status,json:()=>Promise.resolve(data)});
  }
  const location={hash:"#artist-profile",search:community?"?view=community":"",origin:"https://brua1.com"};
- const document={getElementById:get,querySelectorAll:()=>[],body:{dataset:{}}};
+ const document={getElementById:get,querySelectorAll:()=>[],body:{dataset:{}},createElement:()=>({addEventListener(){},setAttribute(){},append(){}})};
  new Function("document","location","fetch",js)(document,location,fetch);
  await new Promise(resolve=>setImmediate(resolve));
  return {get,calls};
@@ -33,7 +35,7 @@ test("saved artist opens on profile view, editor hidden until clicked",async()=>
  assert.equal(get("artist-owner-bio").textContent,"Original beats");
  assert.equal(get("artist-owner-photo").hidden,true);
  assert.match(get("artist-owner-visibility").textContent,/Private/);
- assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile"]);
+ assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile","me"]);
  get("artist-edit").events.click();
  assert.equal(get("artist-form").hidden,false);
  assert.equal(get("artist-edit").attrs["aria-expanded"],"true");
@@ -59,7 +61,7 @@ test("new artist sees real setup, then lands on profile after saving",async()=>{
  assert.equal(get("artist-owner-view").hidden,false);
  assert.equal(get("artist-form").hidden,true);
  assert.equal(get("artist-owner-name").focused,true);
- assert.deepEqual(JSON.parse(calls.at(-1).opts.body),{name:"<Nova>",genre:"Rock",bio:"",visible:false});
+ assert.deepEqual(JSON.parse(calls.findLast(c=>c.key==="artist-profile").opts.body),{name:"<Nova>",genre:"Rock",bio:"",visible:false});
 });
 test("directory lock persists; account handling stays separate",async()=>{
  const {get,calls}=await open({name:"Doc",genre:"Hip-hop",bio:"",visible:false},{directory:false});
@@ -67,8 +69,36 @@ test("directory lock persists; account handling stays separate",async()=>{
  assert.equal(get("artist-sharing").hidden,true);
  get("artist-visible").checked=true;
  await get("artist-form").events.submit(fakeEvent(get));
- assert.equal("visible" in JSON.parse(calls.at(-1).opts.body),false);
+ assert.equal("visible" in JSON.parse(calls.findLast(c=>c.key==="artist-profile").opts.body),false);
  const normal=await open(null,{community:false});
  assert.equal(normal.get("artist-profile").hidden,true);
  assert.equal(normal.calls.some(c=>c.key==="artist-profile"),false);
+});
+test("media service lock hides all upload and sharing controls",async()=>{
+ const {get}=await open({name:"Nova",genre:"Rock",visible:false});
+ get("artist-edit").events.click();
+ assert.equal(get("artist-media-editor").hidden,true);
+ assert.match(get("artist-tracks-empty").textContent,/aren’t available/);
+});
+test("connected owner has native tracks and can upload with rights or set sharing",async()=>{
+ const {get,calls}=await open({name:"Nova",genre:"Rock",visible:false},{mediaReady:true,existingTrack:true});
+ assert.equal(get("artist-media-editor").hidden,true);
+ assert.equal(get("artist-tracks-empty").hidden,true);
+ get("artist-edit").events.click();
+ assert.equal(get("artist-media-editor").hidden,false);
+ get("artist-track-title").value="A1: Sound";
+ get("artist-track-genre").value="Neo soul";
+ get("artist-track-rights").checked=true;
+ get("artist-track-file").files=[{name:"Track.wav",size:100,slice:(a,b,mime)=>({a,b,mime})}];
+ await get("artist-track-form").events.submit({preventDefault(){},target:get("artist-track-form")});
+ const upload=calls.find(c=>c.key==="tracks"&&c.opts.method==="POST");
+ assert.equal(upload.opts.headers["X-BruA1-Rights"],"yes");
+ assert.equal(upload.opts.headers["X-BruA1-Title"],encodeURIComponent("A1: Sound"));
+ assert.equal(upload.opts.headers["Content-Type"],"audio/wav");
+ assert.equal(upload.opts.credentials,"same-origin");
+ get("artist-media-share").checked=true;
+ await get("artist-media-sharing-form").events.submit({preventDefault(){}});
+ const share=calls.find(c=>c.key==="sharing");
+ assert.equal(share.opts.method,"PUT");
+ assert.deepEqual(JSON.parse(share.opts.body),{shared:true});
 });
