@@ -454,3 +454,8 @@ test('compact connection overview keeps authorization and readiness separate and
  assert.match(integration,/Approval does not activate a connection/);
  for(const id of ['metricool-report','paypal-report','health-verified','health-unresolved'])assert.equal((html.match(new RegExp('id="'+id+'"','g'))||[]).length,1);
 });
+
+test('owner inbox cutover rejects new legacy commands even before initialization',async()=>{
+ const r=await route(submit(sample()),{...envBase,OS_COMMANDS_ENABLED:'true',OS_OWNER_INBOX_ENABLED:'true'},opts);
+ assert.equal(r.status,405);assert.match((await r.json()).error,/current owner inbox/);
+});
