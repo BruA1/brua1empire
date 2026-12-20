@@ -14,3 +14,9 @@ The Listening Room is real member-facing code, not the private prototype. It has
 ## Future sales
 
 The track and artist IDs can later link to a separate listing, license, and payment ledger. Do not treat an uploaded listening preview as licensed or purchasable; keep payouts, purchase flows, platform percentage, refunds and distribution rights out of this release. Do not enable PayPal, Stripe or third-party sellers here.
+
+## Membership billing gate (owner directive, Dec 20)
+
+Membership remains free until the verified active membership reaches 500. Reaching 500 allows an owner review only; do not enable billing, automatically charge anyone, or convert an account. The ten-profile Listening Room launch cap is a separate pilot guardrail, not a paid conversion target. Before launch, reconcile outdated founding-offer text that refers to 50 or 100 so none of it implies earlier billing. Track future artist sales separately from membership pricing.
+
+The old key-only community was reset to zero on Dec 20 at the owner’s explicit direction. Verify the email/password path with isolated test accounts; do not repopulate production with fixtures. Do not reopen legacy key-only registration.
