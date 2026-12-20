@@ -2,6 +2,25 @@ import {createHash} from "node:crypto";
 import {CUSTOMER_TERMS,emailChallenge,customerRegister,passwordLogin,changePassword,scopedHash,PasswordRuntimeError,legacyCustomerMember,customerLink} from "./password-auth.mjs";
 const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",TOKEN=/^[a-f0-9]{64}$/;
 const hash=x=>scopedHash(x,"customer");
+const artistOwner=(db,token,now)=>token?db.prepare("SELECT m.id,m.display_name FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0").bind(hash(token),now).first():null;
+function profileText(value,min,max){
+ if(typeof value!=="string")return null;
+ const v=value.trim().normalize("NFC");
+ return v.length>=min&&v.length<=max&&!/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(v)?v:null;
+}
+async function artistProfile(db,token,now,input){
+ const member=await artistOwner(db,token,now);
+ if(!member)return response(401,{error:"Sign in to edit your artist profile"});
+ if(input!==undefined){
+  if(Object.keys(input).some(k=>!["name","genre","bio"].includes(k)))return response(400,{error:"Unexpected profile field"});
+  const name=profileText(input.name,1,60),genre=profileText(input.genre,1,40),bio=profileText(input.bio,0,500);
+  if(name===null||genre===null||bio===null)return response(422,{error:"Enter an artist name and genre, and keep your bio within 500 characters"});
+  const z=await db.prepare("INSERT INTO listening_artists(member_id,name,genre,bio,visible) SELECT ?,?,?,?,0 WHERE EXISTS(SELECT 1 FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.member_id=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0) ON CONFLICT(member_id) DO UPDATE SET name=excluded.name,genre=excluded.genre,bio=excluded.bio").bind(member.id,name,genre,bio,hash(token),member.id,now).run();
+  if(z.meta?.changes!==1)return response(401,{error:"Your sign-in expired; sign in again"});
+ }
+ const saved=await db.prepare("SELECT name,genre,bio,visible FROM listening_artists WHERE member_id=?").bind(member.id).first();
+ return response(200,{profile:saved?{name:saved.name,genre:saved.genre,bio:saved.bio,visible:saved.visible===1}:null,defaultName:member.display_name});
+}
 async function logout(db,raw,now){if(TOKEN.test(raw||""))await db.prepare("UPDATE network_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE token_hash=?").bind(now,hash(raw)).run();}
 const response=(status,data,cookie)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",...(cookie?{"Set-Cookie":cookie}:{})}});
 const cookie=(token,age)=>COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
@@ -41,8 +60,9 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  if(env.CUSTOMER_AUTH_ENABLED!=="true"||env.CUSTOMER_EMAIL_ALL_RECIPIENTS_VERIFIED!=="true"||!env.NETWORK_DB||!env.CUSTOMER_TURNSTILE_SITE_KEY||!env.CUSTOMER_TURNSTILE_SECRET||typeof env.CUSTOMER_AUTH_EMAIL?.send!=="function")return response(503,{error:"Customer accounts are not open yet"});
  const db=env.NETWORK_DB;
  if(request.headers.has("Authorization"))return response(403,{error:"Customer cookie required"});
- if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true});
+ if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true,privateArtistProfile:true});
  const token=sessionFrom(request);
+ if(request.method==="GET"&&p==="/api/customer/artist-profile"){try{return await artistProfile(db,token,now)}catch{return response(503,{error:"Artist profile unavailable"})}}
  if(request.method==="GET"&&p==="/api/customer/me"){
   if(!token)return response(401,{error:"Sign in required"});
   const row=await db.prepare("SELECT m.id,m.display_name,a.email FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE'").bind(hash(token),now).first();
@@ -52,6 +72,7 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  if(request.headers.get("Origin")!==ORIGIN||request.headers.get("X-BruA1-Request")!=="1"||request.headers.get("Sec-Fetch-Site")==="cross-site")return response(403,{error:"Cross-origin request rejected"});
  let x;try{x=await read(request)}catch{return response(400,{error:"Invalid request"})}
  try{
+  if(p==="/api/customer/artist-profile")return await artistProfile(db,token,now,x);
   if(p==="/api/customer/logout"){if(token)await logout(db,token,now);return response(200,{loggedOut:true},cookie("",0));}
   if(!["/api/customer/email-code","/api/customer/register","/api/customer/link","/api/customer/login","/api/customer/reset"].includes(p))return response(404,{error:"Not found"});
   if(!await verifyHuman(env,x.challengeToken))return response(403,{error:"Human verification required"});
