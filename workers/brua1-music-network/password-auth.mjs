@@ -17,7 +17,7 @@ const derive=async(password,salt)=>{try{return await new Promise((resolve,reject
 const reject=(status,error)=>({status,data:{error}});
 const ok=(data,status=200)=>({status,data});
 export function passwordReady(env){return env.NETWORK_PASSWORD_AUTH_ENABLED==="true"&&typeof env.NETWORK_AUTH_EMAIL?.send==="function";}
-export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="network"){
+export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="network",formatEmail=null){
  const email=emailOf(input.email),purpose=input.purpose;
  if(!email||!["signup","upgrade","reset"].includes(purpose)||((purpose==="upgrade")!==!!memberId))return reject(400,"Invalid email or request");
  if(!passwordReady(env))return reject(503,"Email verification is unavailable");
@@ -30,7 +30,7 @@ export async function emailChallenge(db,env,input,now,ip,memberId=null,scope="ne
  const linked=purpose==="upgrade"?await first(db,"SELECT member_id FROM network_password_accounts WHERE member_id=?",memberId):null;
  const eligible=purpose==="reset"?!!existing:!existing&&!linked;
  if(eligible){
-  try{await env.NETWORK_AUTH_EMAIL.send({from:"accounts@brua1.com",to:email,subject:"Your BruA1 verification code",text:"Enter this code on BruA1.com within 15 minutes. Do not share it with anyone.\n\n"+code+"\n\nIf you did not request this code, ignore this message."});}
+  try{await env.NETWORK_AUTH_EMAIL.send({from:"accounts@brua1.com",to:email,...(formatEmail?formatEmail(code):{subject:"Your BruA1 verification code",text:"Enter this code on BruA1.com within 15 minutes. Do not share it with anyone.\n\n"+code+"\n\nIf you did not request this code, ignore this message."})});}
   catch{return reject(503,"Verification email could not be sent");}
  }
  return ok({sent:true,message:"If eligible, a verification email will arrive."});
