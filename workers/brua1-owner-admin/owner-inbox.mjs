@@ -10,7 +10,7 @@ async function initializeInbox(db){
  const results=await db.batch(schema.map(sql=>db.prepare(sql)));
  if(results.length!==schema.length||results.some(r=>!r.success))throw Error('Inbox initialization failed');
 }
-async function hasOwnerInbox(db){return !!db&&!!await q(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='os_owner_inbox'").first();}
+export async function hasOwnerInbox(db){return !!db&&!!await q(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='os_owner_inbox'").first();}
 async function body(request){
  if(request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()!=="application/json")return null;
  const reader=request.body?.getReader();if(!reader)return null;let n=0,s="";const d=new TextDecoder("utf-8",{fatal:true});
