@@ -53,3 +53,18 @@ test("signed-out inbox requests cannot initialize or read storage",async()=>{
   assert.equal(r.status,403);
  }
 });
+
+test("a real receipt updates only its Bruno command and cannot mark another recipient delivered",async()=>{
+ const db=new DatabaseSync(":memory:");db.exec(fs.readFileSync("workers/brua1-owner-admin/owner-inbox-schema.sql","utf8"));db.exec(fs.readFileSync("workers/brua1-owner-admin/owner-inbox-receipts.sql","utf8"));
+ const env={COMMAND_DB:adapter(db),OS_COMMANDS_ENABLED:"true"};
+ const submit=recipient=>ownerInbox(new Request(O+"/api/owner-inbox",{method:"POST",headers:{Origin:O,"Content-Type":"application/json"},body:JSON.stringify({recipient,action:"status_report",instructions:"Dashboard status check",requestId:crypto.randomUUID()})}),env,O,now);
+ const first=await submit("bruno"),second=await submit("worker_boss");
+ const insert=db.prepare("INSERT INTO os_owner_inbox_receipts VALUES(?,?,?,?,?,?)");
+ insert.run(first.data.id,"bruno","completed",now+1,now+2,"Checked the dashboard.");
+ insert.run(second.data.id,"bruno","completed",now+1,now+2,"Wrong recipient.");
+ const result=await ownerInbox(new Request(O+"/api/owner-inbox"),env,O,now+3);
+ const rows=Object.fromEntries(result.data.commands.map(c=>[c.recipient,c]));
+ assert.equal(rows.bruno.delivery,"bruno_receipt");assert.equal(rows.bruno.status,"completed");assert.equal(rows.bruno.result,"Checked the dashboard.");assert.equal(rows.bruno.receivedAt,now+1);
+ assert.equal(rows.worker_boss.delivery,"saved_only");assert.equal(rows.worker_boss.result,null);
+ db.close();
+});

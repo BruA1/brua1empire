@@ -17,6 +17,24 @@ async function body(request){
  try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>10000){await reader.cancel();return null;}s+=d.decode(value,{stream:true});}return JSON.parse(s+d.decode());}catch{return null;}finally{reader.releaseLock();}
 }
 const publicRow=r=>({...r,status:"queued",delivery:"saved_only",attempts:0,result:null});
+const label=new Set(["acknowledged","completed","blocked"]);
+async function attachReceipts(db,rows,now){
+ const fallback=rows.map(publicRow);
+ if(!rows.length||!rows.some(r=>r.recipient==="bruno"))return fallback;
+ try{
+  if(!await q(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='os_owner_inbox_receipts'").first())return fallback;
+  const ids=rows.filter(r=>r.recipient==="bruno").map(r=>r.id);
+  const receiptRows=await q(db,"SELECT command_id,recipient,state,received_at,updated_at,result FROM os_owner_inbox_receipts WHERE recipient='bruno' AND command_id IN ("+ids.map(()=>"?").join(",")+")",...ids).all();
+  const receipts=new Map(receiptRows.results.map(r=>[r.command_id,r]));
+  return fallback.map(row=>{
+   const r=receipts.get(row.id);
+   if(row.recipient!=="bruno"||!r||r.recipient!==row.recipient||!label.has(r.state)||!Number.isSafeInteger(r.received_at)||!Number.isSafeInteger(r.updated_at)||r.received_at<row.createdAt||r.received_at>r.updated_at||r.updated_at>now+60)return row;
+   const safe=typeof r.result==="string"&&r.result.length<=1600&&!/-----BEGIN |\\b(?:Bearer\\s+\\S+|gh[pousr]_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]{16,}|(?:password|api[_ -]?key|token|secret)\\s*[:=]\\s*\\S+)/i.test(r.result)?r.result:null;
+   if(r.state==="completed"&&!safe)return row;
+   return {...row,status:r.state,delivery:"bruno_receipt",attempts:1,result:safe,updatedAt:r.updated_at,receivedAt:r.received_at};
+  });
+ }catch{return fallback;}
+}
 export async function ownerInbox(request,env,origin,now=Math.floor(Date.now()/1000)){
  if(request.headers.get("Sec-Fetch-Site")==="cross-site"||(request.method==="POST"&&request.headers.get("Origin")!==origin))return bad(403,"Origin not allowed");
  const db=env.COMMAND_DB;if(env.OS_COMMANDS_ENABLED!=="true"||!db||db===env.NETWORK_DB)return bad(503,"Inbox unavailable");
@@ -24,7 +42,7 @@ export async function ownerInbox(request,env,origin,now=Math.floor(Date.now()/10
   if(request.method==="GET"){
    if(!(await hasOwnerInbox(db)))return result(200,{commands:[],delivery:"saved_only"});
    const items=await q(db,"SELECT "+projection+" FROM os_owner_inbox ORDER BY created_at DESC,id DESC LIMIT 50").all();
-   return result(200,{commands:items.results.map(publicRow),delivery:"saved_only"});
+   return result(200,{commands:await attachReceipts(db,items.results,now),delivery:"saved_only"});
   }
   if(request.method!=="POST")return bad(405,"Method not allowed");
   const x=await body(request);
