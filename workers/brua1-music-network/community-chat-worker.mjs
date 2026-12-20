@@ -68,4 +68,4 @@ export async function communityChat(r,env,now=Math.floor(Date.now()/1000)){
   return reply(200,{reported:true});
  }catch{return reply(503,{error:"Chat is temporarily unavailable. Try again shortly."});}
 }
-export default {fetch:communityChat};
+export default {fetch(request,env){return communityChat(request,env);}};
