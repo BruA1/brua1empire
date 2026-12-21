@@ -88,7 +88,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def request(origin, token, path, payload):
     if path not in ("/poll", "/receipt"):
         raise ValueError("Unsupported machine path")
-    req = urllib.request.Request(origin + path, data=json.dumps(payload, separators=(",", ":")).encode("utf-8"), headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(origin + path, data=json.dumps(payload, separators=(",", ":")).encode("utf-8"), headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": "BruA1-COO-Dispatch/1.0"}, method="POST")
     with urllib.request.build_opener(NoRedirect).open(req, timeout=20) as resp:
         raw = resp.read(65537)
         if len(raw) > 65536:
