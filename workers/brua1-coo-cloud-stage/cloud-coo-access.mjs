@@ -21,7 +21,7 @@ export async function matchingAccessClient(req,env,role,now,loadKeys=remoteKeys)
   const t=req.headers.get('Cf-Access-Jwt-Assertion')??'';
   if(t.length>8192||!(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).test(t))return false;
   const [h,p,s]=t.split('.'),head=parse(h),payload=parse(p);
-  if(head.alg!=='RS256'||typeof head.kid!=='string'||head.kid.length>200||payload.iss!==issuer||payload.type!=='app'||payload.common_name!==map[role]||!Array.isArray(payload.aud)||!payload.aud.includes(audience)||!Number.isSafeInteger(payload.exp)||payload.exp<=now||!Number.isSafeInteger(payload.iat)||payload.iat>now+30||(payload.nbf!==undefined&&(!Number.isSafeInteger(payload.nbf)||payload.nbf>now)))return false;
+  if(head.alg!=='RS256'||typeof head.kid!=='string'||head.kid.length>200||payload.iss!==issuer||payload.type!=='app'||payload.common_name!==map[role]||!(payload.aud===audience||Array.isArray(payload.aud)&&payload.aud.includes(audience))||!Number.isSafeInteger(payload.exp)||payload.exp<=now||!Number.isSafeInteger(payload.iat)||payload.iat>now+30||(payload.nbf!==undefined&&(!Number.isSafeInteger(payload.nbf)||payload.nbf>now)))return false;
   let keys=await loadKeys(issuer,now);
   let jwk=keys.find(x=>x.kid===head.kid&&x.kty==='RSA');
   if(!jwk&&loadKeys===remoteKeys){cache=null;keys=await loadKeys(issuer,now);jwk=keys.find(x=>x.kid===head.kid&&x.kty==='RSA')}
