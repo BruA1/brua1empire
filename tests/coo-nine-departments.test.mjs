@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+const now=Math.floor(Date.now()/1000);
+function fixture(t){const db=new DatabaseSync(':memory:');t.after(()=>db.close());return db}
+test('nine-department migration retains old receipts and exact gated read-only targets',async t=>{
+ const {dispatchOwner,dispatchMachine,revisionFor}=await import('../workers/brua1-owner-admin/coo-dispatch.mjs');
+ const db=fixture(t);db.exec('PRAGMA foreign_keys=ON');
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/approval-schema.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-schema.sql',import.meta.url),'utf8'));
+ const id='coo-'+crypto.randomUUID(),topic='existing completed draft',revision=await revisionFor(id,'music_production',topic);
+ db.prepare('INSERT INTO os_approval_requests VALUES (?,?,?,?,?)').run(id,revision,'existing','existing',now);
+ db.prepare('INSERT INTO os_approval_decisions VALUES (?,?,?,?)').run(id,revision,'approved',now);
+ db.prepare('INSERT INTO os_coo_dispatch VALUES (?,?,?,?,?)').run(id,revision,'music_production',topic,now);
+ db.prepare('INSERT INTO os_coo_dispatch_receipts VALUES (?,?,?,?,?,?)').run(id,revision,26,'completed',1,now);
+ const before=db.prepare('SELECT * FROM os_coo_dispatch_receipts').all();
+ const migration=await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-nine-dept-migration.sql',import.meta.url),'utf8');
+ db.exec('BEGIN;\n'+migration+'\nCOMMIT;');
+ assert.deepEqual(db.prepare('SELECT * FROM os_coo_dispatch_receipts').all(),before);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ assert.throws(()=>db.prepare('DELETE FROM os_coo_dispatch WHERE id=?').run(id));
+ const bind={prepare(sql){return {bind(...args){const p=db.prepare(sql);return {sql,args,first:async()=>p.get(...args)??null,all:async()=>({results:p.all(...args)}),run:async()=>p.run(...args)}}}},batch:async statements=>{db.exec('BEGIN');try{for(const s of statements)db.prepare(s.sql).run(...s.args);db.exec('COMMIT');return statements.map(()=>({success:true}));}catch(e){db.exec('ROLLBACK');throw e;}}};
+ const origin='https://admin.brua1.com',host='https://coo-dispatch.example.invalid',secret='E'.repeat(43);
+ const env={COMMAND_DB:bind,OS_COMMANDS_ENABLED:'true',OS_COO_QA_PILOT_ENABLED:'true',OS_COO_READONLY_PILOTS_ENABLED:'true'};
+ const machineEnv={...env,OS_COO_DISPATCH_ENABLED:'true',COO_DISPATCH_ORIGIN:host,COO_DISPATCH_TOKEN_SHA256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret))),x=>x.toString(16).padStart(2,'0')).join('')};
+ const submit=(recipient,topic,when,flags=env)=>dispatchOwner(new Request(origin+'/api/coo-dispatch',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({recipient,topic,requestId:crypto.randomUUID()})}),flags,origin,when);
+ const poll=(flags,when)=>dispatchMachine(new Request(host+'/poll',{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:'{}'}),flags,when);
+ const file='FixtureDriveFileID0123456789',hash='a'.repeat(64);
+ const targets={music_production:'new production draft',daily_affirmations:'new affirmation topic',quality_control:'Drive file ID: '+file+'; SHA-256: '+hash,music_theory:'Writer task ID: fixture-123; Drive file ID: '+file+'; SHA-256: '+hash,publishing:'Metricool record ID: 12345; Brand: music',digital_asset:'Drive file ID: '+file+'; SHA-256: '+hash,amazon_kdp:'ASIN: B000000001',audience:'Date range: 2026-12-01 to 2026-12-21',website_seo:'Public page: https://brua1.com/shop'};
+ assert.equal((await submit('quality_control',targets.quality_control,now+61,{...env,OS_COO_QA_PILOT_ENABLED:'false'})).status,503);
+ assert.equal((await submit('website_seo',targets.website_seo,now+61,{...env,OS_COO_READONLY_PILOTS_ENABLED:'false'})).status,503);
+ assert.equal((await submit('website_seo','Public page: https://bad.invalid/',now+61)).status,400);
+ assert.equal((await submit('audience','Date range: 2026-02-30 to 2026-03-01',now+61)).status,400);
+ assert.equal((await submit('publishing','Metricool record ID: 12345; Brand: other',now+61)).status,400);
+ let when=now+61;
+ for(const [recipient,target] of Object.entries(targets)){
+  const response=await submit(recipient,target,when);
+  assert.equal(response.status,202,recipient);
+  const a=response.data.assignment;
+  assert.equal(a.revision,await revisionFor(a.id,recipient,target));
+  db.prepare('INSERT INTO os_approval_decisions VALUES (?,?,?,?)').run(a.id,a.revision,'approved',when++);
+  when+=61;
+ }
+ const all=await (await poll(machineEnv,when)).json();
+ assert.equal(all.assignments.length,9);
+ assert.deepEqual(new Set(all.assignments.map(a=>a.recipient)),new Set(Object.keys(targets)));
+ const disabled=await (await poll({...machineEnv,OS_COO_QA_PILOT_ENABLED:'false',OS_COO_READONLY_PILOTS_ENABLED:'false'},when)).json();
+ assert.deepEqual(disabled.assignments.map(a=>a.recipient),['music_production','daily_affirmations']);
+ const list=await dispatchOwner(new Request(origin+'/api/coo-dispatch'),env,origin,when);
+ assert.equal(list.data.available_recipients.length,9);
+ const old=await dispatchOwner(new Request(origin+'/api/coo-dispatch'),{...env,OS_COO_QA_PILOT_ENABLED:'false',OS_COO_READONLY_PILOTS_ENABLED:'false'},origin,when);
+ assert.deepEqual(old.data.available_recipients,['music_production','daily_affirmations']);
+});
