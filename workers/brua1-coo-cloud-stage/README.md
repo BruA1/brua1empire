@@ -25,3 +25,11 @@ Reference: https://developers.cloudflare.com/d1/best-practices/query-d1/ (atomic
 ## Operational controls not yet exposed in UI
 
 This stage requires separate verified owner control before production: enable/stop, fresh approval cutoff, cancellation, lease display and per-department scheduler health. Workers may report evidence through the scoped broker but may not mutate controls or approve themselves. Do not enable a live cron or change DNS in this release.
+
+## Verified 2026-12-22 16:22 Central
+
+- Source branch staged; local Node/SQLite suite 9/9 passed. Production main unchanged.
+- Existing D1 QA database contains eight new isolated tables prefixed `coostage22_`. Deployment adapter prepends that prefix to every SQL reference and trigger beginning `os_` or `cloud_coo_`; no unprefixed QA/production tables were written. QA binding is brua1-os-runtime-qa, not brua1-os-commands. Test records are synthetic and contain no real Google Drive artifacts or account data.
+- Cloudflare API-backed synthetic QA test coo-be523109-d91c-4f88-bcd6-d097e98ed51f passed all five transitions, one synthetic evidence reference, duplicate receipt replay and wrong-department empty result.
+- Separate Worker brua1-coo-cloud-stage deployed with synthetic distinct credential hashes only, never the nine real bot credentials. Real HTTPS MCP request tests at the temporary workers.dev route passed protocol initialization, six tool discovery, unauthorized rejection, cross-department isolation, claim, ACK, progress, completion and identical completion retry. The recorded synthetic job coo-0348d000-00f1-4583-97ed-c45cbc6e688a is completed with one synthetic evidence reference, event 5. Stage control reset to enabled=0 and workers.dev route and previews disabled; no cron or real external bot was invoked. Nine production departments still completed; no production receipt was changed.
+- Stage is **not the production COO Engine**. Next build the Access-validated production connector bridge (existing service-token identity and independent bearer check; do not change DNS yet), verify secure hash migration without exposing raw tokens, add owner-only cancel/stop UI, and perform one reversible real bot pilot before switching existing endpoint. Bot scheduling/approval behavior and full production authority remain outstanding.
