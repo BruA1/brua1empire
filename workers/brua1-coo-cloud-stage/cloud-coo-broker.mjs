@@ -107,7 +107,7 @@ const err=(id,code,message)=>({jsonrpc:'2.0',id,error:{code,message}});
 export async function handle(req,env,now=Math.floor(Date.now()/1000)){
  const u=new URL(req.url);
  // Deny use outside explicitly designated isolated stage; no production route wired.
- if(env.COO_CLOUD_STAGE_ENABLED!=='true'||!env.COO_STAGE_DB||!env.COO_STAGE_ORIGIN||u.origin!==env.COO_STAGE_ORIGIN||u.pathname!==(env.COO_STAGE_PATH??'/mcp')||u.search||req.headers.has('Origin')||req.headers.has('Cookie'))return response({error:'Unavailable'},404);
+ const origin=req.headers.get('Origin');const originOK=origin===null||origin===env.COO_STAGE_ORIGIN||origin==='https://grok.com';if(env.COO_CLOUD_STAGE_ENABLED!=='true'||!env.COO_STAGE_DB||!env.COO_STAGE_ORIGIN||u.origin!==env.COO_STAGE_ORIGIN||u.pathname!==(env.COO_STAGE_PATH??'/mcp')||u.search||!originOK||(env.COO_ACCESS_REQUIRED!=='true'&&req.headers.has('Cookie')))return response({error:'Unavailable'},404);
  if(!u.hostname.endsWith('.workers.dev')&&u.hostname!=='stage.example.test'&&env.COO_ACCESS_REQUIRED!=='true')return response({error:'Unavailable'},404);
  const p=await authenticate(req,env,now);if(!p)return response({error:'Authentication required'},403);
  if(req.method!=='POST')return response({error:'Method not allowed'},405);
