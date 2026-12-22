@@ -20,6 +20,9 @@ def run(engine_root):
     sspec = importlib.util.spec_from_file_location("receipt_sync", Path(__file__).with_name("coo-engine-receipt-sync.py"))
     sync = importlib.util.module_from_spec(sspec)
     sspec.loader.exec_module(sync)
+    pspec = importlib.util.spec_from_file_location("supervised", Path(__file__).with_name("coo-engine-supervised-dispatch.py"))
+    supervised = importlib.util.module_from_spec(pspec)
+    pspec.loader.exec_module(supervised)
     now = int(time.time())
     item = {"id": "coo-12345678-1234-4123-8123-123456789abc", "recipient": "music_production", "topic": "Offline fixture only", "approved_at": now}
     item["revision"] = hashlib.sha256(json.dumps([item["id"], item["recipient"], item["topic"], adapter.POLICY], separators=(",", ":")).encode()).hexdigest()
@@ -93,6 +96,18 @@ def run(engine_root):
         assert isolated_sync["not_imported"]==[missing["id"]]
         with closing(sqlite3.connect(database)) as db:
             assert db.execute("SELECT COUNT(*) FROM worker_handoffs").fetchone()[0]==9
+        fresh={**missing,"approved_at":now+1}
+        assert supervised.choose({"assignments":[missing]},now+1,now,"music_production") is None
+        assert supervised.choose({"assignments":[fresh]},now+1,now,"daily_affirmations") is None
+        assert supervised.choose({"assignments":[fresh]},now+1,now,"music_production")==fresh
+        def provider(path,payload):
+            if path=="/poll":
+                return {"assignments":[fresh]}
+            return {"recorded":True,"id":payload["id"],"event_id":payload["event_id"]}
+        must_fail(lambda:supervised.import_fresh(ledger,provider,now+1,now,"music_production",lambda:False))
+        assert supervised.import_fresh(ledger,provider,now+1,now,"music_production",lambda:True)==fresh["id"]
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT COUNT(*) FROM worker_handoffs").fetchone()[0]==10
     print("PASS: nine department routes, exact revision, department isolation, duplicate retry, approval, progress, completion and receipt-only sync; fixture database removed.")
 
 if __name__ == "__main__":

@@ -41,13 +41,18 @@ require(command_id!=d1(ob[0]),"Command database must be isolated")
 existing_commands=[b for b in settings["bindings"] if b.get("name")=="COMMAND_DB"]
 require(not existing_commands or (len(existing_commands)==1 and existing_commands[0].get("type")=="d1" and d1(existing_commands[0])==command_id),"Existing command binding mismatch")
 # Preserve only explicitly supported read-only integration configuration.
-allowed={"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OS_OWNER_INBOX_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256","OS_BRAIN_ENABLED","OS_BRAIN_SHEET_ID","OS_BRAIN_SERVICE_ACCOUNT","GA4_READONLY_OAUTH"}
+allowed={"NETWORK_DB","COMMAND_DB","OS_COMMANDS_ENABLED","OS_OWNER_INBOX_ENABLED","OWNER_ACCESS_ISSUER","OWNER_ACCESS_AUD","OWNER_EMAIL","OWNER_ADMIN_ORIGIN","OWNER_ACCESS_ISSUER_SHA256","OWNER_ACCESS_AUD_SHA256","OWNER_EMAIL_SHA256","OS_BRAIN_ENABLED","OS_BRAIN_SHEET_ID","OS_BRAIN_SERVICE_ACCOUNT","GA4_READONLY_OAUTH","OS_COO_QA_PILOT_ENABLED","OS_COO_READONLY_PILOTS_ENABLED"}
 require(all(b.get("name") in allowed for b in settings["bindings"]),"Unexpected existing binding; refusing deployment")
 brain={b["name"]:b for b in settings["bindings"] if b["name"].startswith("OS_BRAIN_")}
 require(all(b["type"]=="secret_text" if name=="OS_BRAIN_SERVICE_ACCOUNT" else b["type"]=="plain_text" for name,b in brain.items()),"Invalid Central Brain binding type")
 require(not any(b.get("type")=="secret_text" and b.get("name") not in {"OS_BRAIN_SERVICE_ACCOUNT","GA4_READONLY_OAUTH"} for b in settings["bindings"]),"Unexpected secret configuration")
 require(not any(b.get("name")=="GA4_READONLY_OAUTH" and b.get("type")!="secret_text" for b in settings["bindings"]),"Invalid GA4 secret type")
 brain_vars={name:b.get("text") for name,b in brain.items() if b["type"]=="plain_text"}
+# Explicitly supported review-only pilot flags. Preserve an owner's later disabled value.
+pilot_names={"OS_COO_QA_PILOT_ENABLED","OS_COO_READONLY_PILOTS_ENABLED"}
+pilot_bindings={b["name"]:b for b in settings["bindings"] if b["name"] in pilot_names}
+require(all(b.get("type")=="plain_text" and b.get("text") in ("true","false") for b in pilot_bindings.values()),"Invalid COO review-pilot flag")
+pilot_vars={name:pilot_bindings.get(name,{}).get("text","true") for name in sorted(pilot_names)}
 require(brain_vars.get("OS_BRAIN_ENABLED","false") in ("true","false"),"Invalid Central Brain flag")
 require("OS_BRAIN_SHEET_ID" not in brain_vars or brain_vars["OS_BRAIN_SHEET_ID"]=="1hLS13exJiuJvsa0PRcGK85OoAFlmrHKQbiVTfjwZyt0","Central Brain sheet mismatch")
 require(brain_vars.get("OS_BRAIN_ENABLED")!="true" or ("OS_BRAIN_SERVICE_ACCOUNT" in brain and "OS_BRAIN_SHEET_ID" in brain_vars),"Enabled Central Brain missing configuration")
@@ -91,7 +96,7 @@ require(template.count("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID")==1 
 conf=template.replace("REPLACE_WITH_VERIFIED_EXISTING_NETWORK_DATABASE_ID",d1(ob[0])).replace("workers_dev = false","workers_dev = true")
 conf+='\n[[d1_databases]]\nbinding = "COMMAND_DB"\ndatabase_name = "brua1-os-commands"\ndatabase_id = "'+command_id+'"\n'
 conf+="\n[vars]\n"
-for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true","OS_OWNER_INBOX_ENABLED":"true",**brain_vars}.items():
+for k,v in {**pins,"OWNER_ADMIN_ORIGIN":origin,"OS_COMMANDS_ENABLED":"true","OS_OWNER_INBOX_ENABLED":"true",**brain_vars,**pilot_vars}.items():
     conf+=k+" = "+json.dumps(v)+"\n"
 # Wrangler prints variable values; keep its output out of public CI logs.
 p=root/"wrangler.activate.toml"
@@ -110,6 +115,7 @@ for name,expected in (("NETWORK_DB",d1(ob[0])),("COMMAND_DB",command_id)):
     found=[b for b in new["bindings"] if b.get("name")==name and b.get("type")=="d1"]
     require(len(found)==1 and d1(found[0])==expected,"Database binding readback mismatch: "+name)
 require(all(stored.get(k)==v for k,v in brain_vars.items()),"Central Brain configuration readback mismatch")
+require(all(stored.get(k)==v for k,v in pilot_vars.items()),"COO review-pilot switch readback mismatch")
 if "OS_BRAIN_SERVICE_ACCOUNT" in brain:
     require(any(b.get("name")=="OS_BRAIN_SERVICE_ACCOUNT" and b.get("type")=="secret_text" for b in new["bindings"]),"Central Brain secret not preserved")
 if any(b.get("name")=="GA4_READONLY_OAUTH" for b in settings["bindings"]):
