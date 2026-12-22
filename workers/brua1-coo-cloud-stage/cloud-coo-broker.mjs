@@ -1,4 +1,5 @@
 import { revisionFor } from '../brua1-owner-admin/coo-dispatch.mjs';
+import { matchingAccessClient } from './cloud-coo-access.mjs';
 import { TOOLS } from './cloud-coo-tools.mjs';
 const DEPTS=Object.freeze({daily_affirmations:'daily_affirmations',music_production:'music_production_content',quality_control:'quality_control_compliance',music_theory:'music_theory_production',publishing:'publishing_scheduling',digital_asset:'digital_asset_rights_management',amazon_kdp:'amazon_kdp_affiliate',audience:'audience_intelligence_analytics',website_seo:'website_seo_management'});
 const VERSIONS=['2025-03-26','2025-06-18','2025-11-25'];
@@ -88,7 +89,7 @@ async function perform(db,p,name,args,now) {
  if(old?.op_hash===hash&&(terminal.has(old.state)||old.lease_until>now&&old.expires_at>now&&await getActive(db,p,now)))return view(old);
  reject();
 }
-async function authenticate(req,env){
+async function authenticate(req,env,now){
  // Validate unique hashes; no header can select a different identity. Never expose hashes.
  const m=/^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(req.headers.get('Authorization')??'');
  if(!m)return null;
@@ -96,7 +97,9 @@ async function authenticate(req,env){
  if(!isObject(map)||Object.keys(map).length!==9||Object.keys(DEPTS).some(d=>!sha.test(map[d]??''))||new Set(Object.values(map)).size!==9)return null;
  const h=await digest(m[1]);let matching=null;
  for(const [r,v] of Object.entries(map)){let diff=0;for(let i=0;i<64;i++)diff|=h.charCodeAt(i)^v.charCodeAt(i);if(diff===0)matching=r}
- return matching?{dept:DEPTS[matching],worker:'cloud-'+matching}:null;
+ if(!matching)return null;
+ if(env.COO_ACCESS_REQUIRED==='true'&&!await matchingAccessClient(req,env,matching,now))return null;
+ return {dept:DEPTS[matching],worker:'cloud-'+matching};
 }
 const response=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'private, no-store','x-robots-tag':'noindex','x-content-type-options':'nosniff'}});
 const rpc=(id,result)=>({jsonrpc:'2.0',id,result});
@@ -104,8 +107,9 @@ const err=(id,code,message)=>({jsonrpc:'2.0',id,error:{code,message}});
 export async function handle(req,env,now=Math.floor(Date.now()/1000)){
  const u=new URL(req.url);
  // Deny use outside explicitly designated isolated stage; no production route wired.
- if(env.COO_CLOUD_STAGE_ENABLED!=='true'||!env.COO_STAGE_DB||!env.COO_STAGE_ORIGIN||u.origin!==env.COO_STAGE_ORIGIN||u.pathname!=='/mcp'||u.search||req.headers.has('Origin')||req.headers.has('Cookie'))return response({error:'Unavailable'},404);
- const p=await authenticate(req,env);if(!p)return response({error:'Authentication required'},403);
+ if(env.COO_CLOUD_STAGE_ENABLED!=='true'||!env.COO_STAGE_DB||!env.COO_STAGE_ORIGIN||u.origin!==env.COO_STAGE_ORIGIN||u.pathname!==(env.COO_STAGE_PATH??'/mcp')||u.search||req.headers.has('Origin')||req.headers.has('Cookie'))return response({error:'Unavailable'},404);
+ if(!u.hostname.endsWith('.workers.dev')&&u.hostname!=='stage.example.test'&&env.COO_ACCESS_REQUIRED!=='true')return response({error:'Unavailable'},404);
+ const p=await authenticate(req,env,now);if(!p)return response({error:'Authentication required'},403);
  if(req.method!=='POST')return response({error:'Method not allowed'},405);
  let x;
  try{
