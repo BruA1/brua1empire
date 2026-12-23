@@ -9,7 +9,8 @@ const uuid=/^coo-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]
 const active="('claimed','acknowledged','in_progress')";
 const open="('offered','claimed','acknowledged','in_progress')";
 const terminal=new Set(['completed','blocked','failed']);
-const TTL=1800, APPROVAL_TTL=1800;
+const TTL=1800, APPROVAL_TTL=1800, DAILY_QUEUE_TTL=93600;
+const queueWindow=env=>env.COO_AUTO_ADMISSION_ENABLED==='true'&&env.COO_AUTO_QUEUE_WINDOW_SECONDS===String(DAILY_QUEUE_TTL)?DAILY_QUEUE_TTL:APPROVAL_TTL;
 const sensitive=/-----BEGIN |\b(?:Bearer\s+\S+|gh[pousr]_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]{16,}|(?:password|api[_ -]?key|secret|token|credential|authorization)\s*[:=]\s*\S+)/i;
 const q=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -25,10 +26,27 @@ const approved="EXISTS(SELECT 1 FROM os_approval_decisions d WHERE d.id=cloud_co
 const view=r=>r?{task_id:r.id,department_id:r.department,directive_id:r.id+':'+r.revision,idempotency_key:r.idempotency_key,approval_status:'approved',execution_status:r.state,required_inputs:JSON.parse(r.inputs),worker_id:r.worker,progress_percent:r.progress,progress_message:r.note,completion_evidence:JSON.parse(r.evidence),output_location:r.output_location,error:r.error?JSON.parse(r.error):null,updated_at:r.updated_at,lease_until:r.lease_until}:null;
 
 // This prototype uses new, exact approved dispatches only; legacy completed or imported tasks are never replayed.
-export async function admit(db,now,recipient=null,automatic=false) {
+export async function admit(db,now,recipient=null,automatic=false,window=APPROVAL_TTL) {
+ const queueTTL=automatic===true&&window===DAILY_QUEUE_TTL?DAILY_QUEUE_TTL:APPROVAL_TTL;
  const c=await q(db,'SELECT enabled,fresh_after FROM cloud_coo_control WHERE singleton=1').first();
  if(!c?.enabled||!Number.isSafeInteger(c.fresh_after)||c.fresh_after<=0)return {admitted:0};
- const rows=(await q(db,`SELECT p.*,a.title,a.scope,d.decided_at FROM os_coo_dispatch p JOIN os_approval_requests a ON a.id=p.id AND a.revision=p.revision JOIN os_approval_decisions d ON d.id=p.id AND d.revision=p.revision WHERE d.decision='approved' AND d.decided_at>=? AND d.decided_at<=? AND d.decided_at>? AND p.created_at>=? AND (? IS NULL OR p.recipient=?) AND (?=1 OR EXISTS(SELECT 1 FROM cloud_coo_live_pilot_allowlist a WHERE a.id=p.id AND a.revision=p.revision AND a.expires_at>=d.decided_at+1800)) AND NOT EXISTS(SELECT 1 FROM os_coo_dispatch_receipts r WHERE r.id=p.id) AND NOT EXISTS(SELECT 1 FROM cloud_coo_revocations v WHERE v.id=p.id) ORDER BY p.created_at,p.id LIMIT 9`,c.fresh_after,now,now-APPROVAL_TTL,c.fresh_after,recipient,recipient,automatic===true?1:0).all()).results;
+ // Durable fresh-epoch queue housekeeping: expire unclaimed approval rows only
+ // in this exact autonomous epoch. Never fabricate an execution or receipt.
+ if(automatic===true&&queueTTL===DAILY_QUEUE_TTL){
+   await q(db,`INSERT INTO cloud_coo_revocations(id,reason,revoked_at)
+     SELECT p.id,'Approved queue deadline elapsed unclaimed; no automatic reexecution',? FROM os_coo_dispatch p
+     JOIN os_approval_decisions d ON d.id=p.id AND d.revision=p.revision
+     LEFT JOIN cloud_coo_live_pilot_allowlist l ON l.id=p.id AND l.revision=p.revision
+     WHERE d.decision='approved' AND d.decided_at>=p.created_at AND d.decided_at<=?
+       AND p.created_at>=? AND d.decided_at>=? AND (? IS NULL OR p.recipient=?)
+       AND (d.decided_at<=? OR (l.expires_at IS NOT NULL AND l.expires_at<=?))
+       AND NOT EXISTS(SELECT 1 FROM os_coo_dispatch_receipts x WHERE x.id=p.id)
+       AND NOT EXISTS(SELECT 1 FROM cloud_coo_tasks t WHERE t.id=p.id)
+       AND NOT EXISTS(SELECT 1 FROM cloud_coo_revocations v WHERE v.id=p.id)
+       AND EXISTS(SELECT 1 FROM cloud_coo_control WHERE singleton=1 AND enabled=1 AND fresh_after=?)
+     ON CONFLICT(id) DO NOTHING`,now,now,c.fresh_after,c.fresh_after,recipient,recipient,now-queueTTL,now,c.fresh_after).run();
+ }
+ const rows=(await q(db,`SELECT p.*,a.title,a.scope,d.decided_at,l.expires_at AS allowed_until FROM os_coo_dispatch p JOIN os_approval_requests a ON a.id=p.id AND a.revision=p.revision JOIN os_approval_decisions d ON d.id=p.id AND d.revision=p.revision LEFT JOIN cloud_coo_live_pilot_allowlist l ON l.id=p.id AND l.revision=p.revision WHERE d.decision='approved' AND d.decided_at>=? AND d.decided_at<=? AND d.decided_at>? AND p.created_at>=? AND (? IS NULL OR p.recipient=?) AND (l.expires_at IS NULL OR l.expires_at>?) AND (?=1 OR l.expires_at>=d.decided_at+1800) AND NOT EXISTS(SELECT 1 FROM os_coo_dispatch_receipts r WHERE r.id=p.id) AND NOT EXISTS(SELECT 1 FROM cloud_coo_revocations v WHERE v.id=p.id) ORDER BY p.created_at,p.id LIMIT 9`,c.fresh_after,now,now-queueTTL,c.fresh_after,recipient,recipient,now,automatic===true?1:0).all()).results;
  let admitted=0;
  for(const r of rows){
    if(!uuid.test(r.id)||!Object.hasOwn(DEPTS,r.recipient)||!topicFor(r.recipient,r.topic)||r.revision!==await revisionFor(r.id,r.recipient,r.topic)||r.title!=='COO text-only pilot: '+r.recipient||r.decided_at<r.created_at)reject();
@@ -44,7 +62,9 @@ export async function admit(db,now,recipient=null,automatic=false) {
    if(['music_production','daily_affirmations'].includes(r.recipient))inputs={brief:policy+'\nTopic: '+r.topic,owner_approval_revision:r.revision};
    const key='central-brain-v1:'+await digest(JSON.stringify(['owner-admin-coo-dispatch-v1',0,r.id]));
    const insertSQL=`INSERT INTO cloud_coo_tasks(id,revision,department,idempotency_key,inputs,approved_at,expires_at,state,event_id,updated_at) SELECT p.id,p.revision,?,?,?,?,?,'offered',1,? FROM os_coo_dispatch p JOIN os_approval_decisions d ON d.id=p.id AND d.revision=p.revision WHERE p.id=? AND p.revision=? AND p.recipient=? AND p.topic=? AND d.decision='approved' AND d.decided_at=? AND NOT EXISTS(SELECT 1 FROM os_coo_dispatch_receipts x WHERE x.id=p.id) AND NOT EXISTS(SELECT 1 FROM cloud_coo_revocations v WHERE v.id=p.id) AND EXISTS(SELECT 1 FROM cloud_coo_control WHERE singleton=1 AND enabled=1 AND fresh_after=? AND p.created_at>=fresh_after AND d.decided_at>=fresh_after) ON CONFLICT(id) DO NOTHING`;
-   const args=[DEPTS[r.recipient],key,JSON.stringify(inputs),r.decided_at,r.decided_at+APPROVAL_TTL,now,r.id,r.revision,r.recipient,r.topic,r.decided_at,c.fresh_after];
+   const expires=Math.min(r.decided_at+queueTTL,r.allowed_until??Infinity);
+   if(expires<=now)continue;
+   const args=[DEPTS[r.recipient],key,JSON.stringify(inputs),r.decided_at,expires,now,r.id,r.revision,r.recipient,r.topic,r.decided_at,c.fresh_after];
    if(automatic===true){
      // The existing exact-ID database trigger stays in force. Mint the precise allowance
      // only for a validated fresh owner-approved dispatch, atomically with its first receipt.
@@ -58,7 +78,7 @@ export async function admit(db,now,recipient=null,automatic=false) {
        AND NOT EXISTS(SELECT 1 FROM os_coo_dispatch_receipts x WHERE x.id=p.id)
        AND NOT EXISTS(SELECT 1 FROM cloud_coo_revocations v WHERE v.id=p.id)
        AND EXISTS(SELECT 1 FROM cloud_coo_control c WHERE c.singleton=1 AND c.enabled=1 AND c.fresh_after=? AND p.created_at>=c.fresh_after AND d.decided_at>=c.fresh_after)
-       ON CONFLICT(id) DO NOTHING`,APPROVAL_TTL,r.id,r.revision,r.recipient,r.topic,r.title,r.scope,r.decided_at,now,now-APPROVAL_TTL,c.fresh_after);
+       ON CONFLICT(id) DO NOTHING`,queueTTL,r.id,r.revision,r.recipient,r.topic,r.title,r.scope,r.decided_at,now,now-queueTTL,c.fresh_after);
      const results=await db.batch([allowance,q(db,insertSQL,...args)]);
      if(results.some(x=>!x.success))reject();
      admitted+=results[1].meta?.changes===1?1:0;
@@ -107,7 +127,7 @@ async function perform(db,p,name,args,now) {
  if(!old)reject();
  if(old.op_hash===hash&&(terminal.has(old.state)||old.lease_until>now&&old.expires_at>now&&await getActive(db,p,now)))return view(old);
  if(terminal.has(old.state))reject();
- const row=await q(db,`UPDATE cloud_coo_tasks SET ${set},lease_until=min(expires_at,?),event_id=event_id+1,updated_at=?,op_hash=? WHERE idempotency_key=? AND department=? AND worker=? AND event_id=? AND expires_at>? AND lease_until>? AND ${gate} AND ${unrevoked} AND ${approved} AND ${stateSQL} RETURNING *`,...values,now+TTL,now,hash,key,p.dept,p.worker,old.event_id,now,now,...(name==='report_progress'?[args.progress_percent]:[])).first();
+ const row=await q(db,`UPDATE cloud_coo_tasks SET ${set},lease_until=min(lease_until,expires_at,?),event_id=event_id+1,updated_at=?,op_hash=? WHERE idempotency_key=? AND department=? AND worker=? AND event_id=? AND expires_at>? AND lease_until>? AND ${gate} AND ${unrevoked} AND ${approved} AND ${stateSQL} RETURNING *`,...values,now+TTL,now,hash,key,p.dept,p.worker,old.event_id,now,now,...(name==='report_progress'?[args.progress_percent]:[])).first();
  if(row)return view(row);
  old=await lookup();
  if(old?.op_hash===hash&&(terminal.has(old.state)||old.lease_until>now&&old.expires_at>now&&await getActive(db,p,now)))return view(old);
@@ -150,8 +170,8 @@ export async function handle(req,env,now=Math.floor(Date.now()/1000)){
  if(x.method==='ping')return response(rpc(x.id,{}));
  if(x.method==='tools/list')return response(rpc(x.id,{tools:TOOLS}));
  if(x.method!=='tools/call')return response(err(x.id,-32601,'Method not found'));
- try { const db=env.COO_STAGE_DB;if(a.name==='claim_next_task'&&exactKeys(a.arguments??{},[])){await sweep(db,now,p.dept);await admit(db,now,p.recipient,env.COO_AUTO_ADMISSION_ENABLED==='true');}const result=await perform(db,p,a.name,a.arguments??{},now);return response(rpc(x.id,{content:[{type:'text',text:JSON.stringify(result)}],isError:false})); }
+ try { const db=env.COO_STAGE_DB;if(a.name==='claim_next_task'&&exactKeys(a.arguments??{},[])){await sweep(db,now,p.dept);await admit(db,now,p.recipient,env.COO_AUTO_ADMISSION_ENABLED==='true',queueWindow(env));}const result=await perform(db,p,a.name,a.arguments??{},now);return response(rpc(x.id,{content:[{type:'text',text:JSON.stringify(result)}],isError:false})); }
  catch{return response(rpc(x.id,{content:[{type:'text',text:'Task operation rejected; check approval, identity, state, lease and stop switch.'}],isError:true}))}
 }
-export default {fetch:(req,env)=>handle(req,env),async scheduled(_event,env){if(env.COO_CLOUD_STAGE_ENABLED!=='true'||!env.COO_STAGE_DB)return;const now=Math.floor(Date.now()/1000);await sweep(env.COO_STAGE_DB,now);await admit(env.COO_STAGE_DB,now,null,env.COO_AUTO_ADMISSION_ENABLED==='true');await wakeSEO(env,now)}};
+export default {fetch:(req,env)=>handle(req,env),async scheduled(_event,env){if(env.COO_CLOUD_STAGE_ENABLED!=='true'||!env.COO_STAGE_DB)return;const now=Math.floor(Date.now()/1000);await sweep(env.COO_STAGE_DB,now);await admit(env.COO_STAGE_DB,now,null,env.COO_AUTO_ADMISSION_ENABLED==='true',queueWindow(env));await wakeSEO(env,now)}};
 
