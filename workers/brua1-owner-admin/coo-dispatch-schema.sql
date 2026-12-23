@@ -22,3 +22,10 @@ CREATE TABLE IF NOT EXISTS os_coo_dispatch_receipts (
  CHECK((state='completed' AND evidence_count>0) OR (state!='completed' AND evidence_count=0)),
  FOREIGN KEY(id) REFERENCES os_coo_dispatch(id)
 );
+
+-- Matches the existing cloud broker revocation ledger; preserves immutable dispatch history.
+CREATE TABLE IF NOT EXISTS cloud_coo_revocations (
+ id TEXT PRIMARY KEY REFERENCES os_coo_dispatch(id),
+ reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 200),
+ revoked_at INTEGER NOT NULL
+);
