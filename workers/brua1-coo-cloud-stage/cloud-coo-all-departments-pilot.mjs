@@ -17,7 +17,8 @@ const isObject=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const text=(v,n)=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=n&&!sensitive.test(v);
 const reject=()=>{throw new Error('Task operation rejected: check identity, state, approval, lease, and stop switch.')};
 const exactKeys=(o,required,optional=[])=>isObject(o)&&required.every(k=>Object.hasOwn(o,k))&&Object.keys(o).every(k=>required.includes(k)||optional.includes(k));
-const driveURI=s=>typeof s==='string'&&/^https:\/\/(drive\.google\.com\/file\/d\/[A-Za-z0-9_-]{20,100}\/view|docs\.google\.com\/document\/d\/[A-Za-z0-9_-]{20,100}\/edit)$/.test(s);
+// Strip only known, non-authorizing Drive share-source flags; reject every other URL form.
+const driveURI=s=>{if(typeof s!=='string')return null;const m=/^(https:\/\/(?:drive\.google\.com\/file\/d\/[A-Za-z0-9_-]{20,100}\/view|docs\.google\.com\/document\/d\/[A-Za-z0-9_-]{20,100}\/edit))(?:\?usp=(?:drivesdk|sharing|drive_link))?$/.exec(s);return m?.[0]===s?m[1]:null};
 const gate="EXISTS(SELECT 1 FROM cloud_coo_control WHERE singleton=1 AND enabled=1 AND fresh_after>0)";
 const unrevoked="NOT EXISTS(SELECT 1 FROM cloud_coo_revocations v WHERE v.id=cloud_coo_tasks.id)";
 const approved="EXISTS(SELECT 1 FROM os_approval_decisions d WHERE d.id=cloud_coo_tasks.id AND d.revision=cloud_coo_tasks.revision AND d.decision='approved' AND d.decided_at=cloud_coo_tasks.approved_at)";
@@ -71,9 +72,10 @@ async function perform(db,p,name,args,now) {
    canon=[name,args.progress_percent,args.message];set="state='in_progress',progress=?,note=?";stateSQL="state IN('acknowledged','in_progress') AND progress<=?";values=[args.progress_percent,args.message];
  } else if(name==='complete_task'){
    if(!exactKeys(args,['idempotency_key','completion_evidence','output_location'])||!driveURI(args.output_location)||!Array.isArray(args.completion_evidence)||args.completion_evidence.length<1||args.completion_evidence.length>10)reject();
-   let e=args.completion_evidence.map(x=>{if(!exactKeys(x,['evidence_type','uri','sha256'])||!text(x.evidence_type,256)||!driveURI(x.uri)||!sha.test(x.sha256??''))reject();return {evidence_type:x.evidence_type,uri:x.uri,sha256:x.sha256}});
-   if(!e.some(x=>x.uri===args.output_location)||new Set(e.map(x=>x.uri)).size!==e.length)reject();
-   canon=[name,e,args.output_location];set="state='completed',progress=100,evidence=?,output_location=?";stateSQL="state IN('acknowledged','in_progress')";values=[JSON.stringify(e),args.output_location];
+   const output=driveURI(args.output_location);
+   let e=args.completion_evidence.map(x=>{if(!exactKeys(x,['evidence_type','uri','sha256'])||!text(x.evidence_type,256)||!driveURI(x.uri)||!sha.test(x.sha256??''))reject();return {evidence_type:x.evidence_type,uri:driveURI(x.uri),sha256:x.sha256}});
+   if(!e.some(x=>x.uri===output)||new Set(e.map(x=>x.uri)).size!==e.length)reject();
+   canon=[name,e,output];set="state='completed',progress=100,evidence=?,output_location=?";stateSQL="state IN('acknowledged','in_progress')";values=[JSON.stringify(e),output];
  } else if(name==='report_task_error'){
    if(!exactKeys(args,['idempotency_key','code','message'],['retryable','blocked'])||!text(args.code,128)||!text(args.message,2000)||('blocked' in args&&typeof args.blocked!=='boolean')||('retryable' in args&&typeof args.retryable!=='boolean'))reject();
    const err={code:args.code,message:args.message,retryable:args.retryable??false};canon=[name,err,args.blocked??false];set="state=?,error=?";stateSQL="state IN ('claimed','acknowledged','in_progress')";values=[args.blocked?'blocked':'failed',JSON.stringify(err)];
