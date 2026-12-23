@@ -233,3 +233,62 @@ test('automatic parallel claims produce one allowlist and receipt; expiry does n
  assert.equal((await f.rpc('music_production','claim_next_task',{},now+1801)).task,null);
  assert.equal(f.receipt(a.id).state,'blocked');
 });
+test('daily queue waits up to 26 hours for new approved work; execution lease is only 30 minutes from claim',async()=>{
+ const f=init();f.enable();f.env.COO_AUTO_ADMISSION_ENABLED='true';f.env.COO_AUTO_QUEUE_WINDOW_SECONDS='93600';
+ const a=await f.create('website_seo',all.website_seo,now-2,'approved',false);
+ const claimTime=now+25*3600;
+ const {task}=await f.rpc('website_seo','claim_next_task',{},claimTime);
+ assert.equal(task.task_id,a.id);assert.equal(task.lease_until,claimTime+1800);
+ const stored=f.sqlite.prepare('SELECT expires_at FROM cloud_coo_tasks WHERE id=?').get(a.id);
+ assert.equal(stored.expires_at,now-1+93600);
+ const ack=await f.rpc('website_seo','acknowledge_task',{idempotency_key:task.idempotency_key},claimTime+1200);
+ assert.equal(ack.lease_until,claimTime+1800);
+ const progress=await f.rpc('website_seo','report_progress',{idempotency_key:task.idempotency_key,progress_percent:85,message:'Local QA review'},claimTime+1500);
+ assert.equal(progress.lease_until,claimTime+1800);
+ assert.equal((await f.rpc('website_seo','complete_task',f.finish(task.idempotency_key),claimTime+1801)).error,true);
+ assert.equal((await f.rpc('website_seo','claim_next_task',{},claimTime+1801)).task,null);
+ assert.equal(f.receipt(a.id).state,'blocked');
+});
+test('daily queue cannot revive expired pilot allowlists, pending or old epoch records',async()=>{
+ const f=init();f.enable();f.env.COO_AUTO_ADMISSION_ENABLED='true';f.env.COO_AUTO_QUEUE_WINDOW_SECONDS='93600';
+ const old=await f.create('publishing',all.publishing,now-1200,'approved',false);
+ const pilot=await f.create('website_seo',all.website_seo,now-2,'approved',true);
+ const pending=await f.create('music_production',all.music_production,now-2,null,false);
+ const denied=await f.create('amazon_kdp',all.amazon_kdp,now-2,'rejected',false);
+ for(const r of ['publishing','website_seo','music_production','amazon_kdp'])assert.equal((await f.rpc(r,'claim_next_task',{},now+3600)).task,null);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM cloud_coo_tasks').get().n,0);
+ assert.equal(f.sqlite.prepare('SELECT expires_at FROM cloud_coo_live_pilot_allowlist WHERE id=?').get(pilot.id).expires_at,now-1+1800);
+});
+test('26-hour queued approval expires without executing and flag cannot raise legacy pilot time',async()=>{
+ const f=init();f.enable();f.env.COO_AUTO_ADMISSION_ENABLED='true';f.env.COO_AUTO_QUEUE_WINDOW_SECONDS='93600';
+ const a=await f.create('amazon_kdp',all.amazon_kdp,now-2,'approved',false);
+ assert.equal((await f.rpc('amazon_kdp','claim_next_task',{},now+93601)).task,null);assert.equal(f.receipt(a.id),undefined);
+ const g=init();g.enable();g.env.COO_AUTO_ADMISSION_ENABLED='false';g.env.COO_AUTO_QUEUE_WINDOW_SECONDS='93600';await g.create('website_seo',all.website_seo,now-2,'approved',true);
+ assert.equal((await g.rpc('website_seo','claim_next_task',{},now+3600)).task,null);
+});
+test('daily queue activation does not change already admitted expiry or replay after stop and restart',async()=>{
+ const f=init();f.enable();f.env.COO_AUTO_ADMISSION_ENABLED='true';
+ const a=await f.create('website_seo',all.website_seo,now-2,'approved',false);
+ await admit(f.db,now,null,true);
+ f.env.COO_AUTO_QUEUE_WINDOW_SECONDS='93600';
+ assert.equal((await f.rpc('website_seo','claim_next_task',{},now+3600)).task,null);
+ assert.equal(f.receipt(a.id).state,'blocked');
+ f.sqlite.prepare('UPDATE cloud_coo_control SET enabled=0').run();
+ const b=await f.create('website_seo','Public page: https://brua1.com/services',now+3601,'approved',false);
+ assert.equal((await f.rpc('website_seo','claim_next_task',{},now+3603)).task,null);
+ f.sqlite.prepare('UPDATE cloud_coo_control SET enabled=1,fresh_after=?').run(now+3604);
+ assert.equal((await f.rpc('website_seo','claim_next_task',{},now+3605)).task,null);
+ assert.equal(f.receipt(b.id),undefined);
+});
+test('expired unclaimed tasks are revoked truthfully without receipts; no other department or prior epoch changed',async()=>{
+ const f=init();f.enable();f.env.COO_AUTO_ADMISSION_ENABLED='true';f.env.COO_AUTO_QUEUE_WINDOW_SECONDS='93600';
+ const prior=await f.create('music_production',all.music_production,now-1200,'approved',false);
+ const a=await f.create('website_seo',all.website_seo,now-2,'approved',false);
+ const b=await f.create('amazon_kdp',all.amazon_kdp,now-2,'approved',false);
+ assert.equal((await f.rpc('website_seo','claim_next_task',{},now+93601)).task,null);
+ assert.equal(f.receipt(a.id),undefined);
+ const revs=f.sqlite.prepare('SELECT id,reason FROM cloud_coo_revocations').all();
+ assert.equal(revs.length,1);assert.equal(revs[0].id,a.id);assert.match(revs[0].reason,/unclaimed/);
+ assert.equal((await f.rpc('music_production','claim_next_task',{},now+93601)).task,null);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM cloud_coo_revocations').get().n,1);
+});
