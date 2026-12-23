@@ -52,3 +52,37 @@ test('nine-department migration retains old receipts and exact gated read-only t
  const old=await dispatchOwner(new Request(origin+'/api/coo-dispatch'),{...env,OS_COO_QA_PILOT_ENABLED:'false',OS_COO_READONLY_PILOTS_ENABLED:'false'},origin,when);
  assert.deepEqual(old.data.available_recipients,['music_production','daily_affirmations']);
 });
+
+test('revoked requests remain historical, are never polled or receipted, and do not block fresh work',async t=>{
+ const {dispatchOwner,dispatchMachine}=await import('../workers/brua1-owner-admin/coo-dispatch.mjs');
+ const {dispatchScript}=await import('../workers/brua1-owner-admin/coo-dispatch-ui.mjs');
+ const db=fixture(t);
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/approval-schema.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-schema.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-nine-dept-migration.sql',import.meta.url),'utf8'));
+ const bind={prepare(sql){return {bind(...args){const p=db.prepare(sql);return {sql,args,first:async()=>p.get(...args)??null,all:async()=>({results:p.all(...args)}),run:async()=>p.run(...args)}}}},batch:async statements=>{db.exec('BEGIN');try{for(const s of statements)db.prepare(s.sql).run(...s.args);db.exec('COMMIT');return statements.map(()=>({success:true}));}catch(e){db.exec('ROLLBACK');throw e;}}};
+ const origin='https://admin.brua1.com',host='https://coo-dispatch.example.invalid',token='F'.repeat(43);
+ const env={COMMAND_DB:bind,OS_COMMANDS_ENABLED:'true',OS_COO_QA_PILOT_ENABLED:'true',OS_COO_READONLY_PILOTS_ENABLED:'true',OS_COO_DISPATCH_ENABLED:'true',COO_DISPATCH_ORIGIN:host,COO_DISPATCH_TOKEN_SHA256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),x=>x.toString(16).padStart(2,'0')).join('')};
+ const submit=(topic,requestId=crypto.randomUUID())=>dispatchOwner(new Request(origin+'/api/coo-dispatch',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({recipient:'website_seo',topic,requestId})}),env,origin,now);
+ const machine=(path,payload={})=>dispatchMachine(new Request(host+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(payload)}),env,now);
+ const original='Public page: https://brua1.com/books';
+ const old=(await submit(original)).data.assignment;
+ db.prepare('INSERT INTO os_approval_decisions VALUES (?,?,?,?)').run(old.id,old.revision,'approved',now);
+ assert.deepEqual((await (await machine('/poll')).json()).assignments.map(a=>a.id),[old.id]);
+ assert.equal((await submit('Public page: https://brua1.com/shop')).status,409);
+ db.prepare('INSERT INTO cloud_coo_revocations VALUES (?,?,?)').run(old.id,'Expired before claim',now+1);
+ const listed=(await dispatchOwner(new Request(origin+'/api/coo-dispatch'),env,origin,now)).data.assignments[0];
+ assert.equal(listed.revoked_at,now+1);assert.equal(listed.revocation_reason,'Expired before claim');
+ assert.equal(listed.decision,'approved');assert.equal(listed.state,null);
+ assert.match(dispatchScript,/a\.revoked_at!=null/);
+ assert.deepEqual((await (await machine('/poll')).json()).assignments,[]);
+ assert.equal((await machine('/receipt',{id:old.id,revision:old.revision,event_id:1,state:'offered',evidence_count:0})).status,409);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_coo_dispatch_receipts').get().n,0);
+ assert.equal((await submit(original)).status,409);
+ const fresh=await submit('Public page: https://brua1.com/shop');
+ assert.equal(fresh.status,202);
+ assert.notEqual(fresh.data.assignment.id,old.id);
+ assert.equal(fresh.data.assignment.decision,null);
+ assert.deepEqual(db.prepare('SELECT id FROM cloud_coo_revocations').all().map(r=>r.id),[old.id]);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM os_coo_dispatch').get().n,2);
+});
