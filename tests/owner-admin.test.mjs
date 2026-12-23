@@ -493,7 +493,7 @@ test('COO health intake is a distinct authenticated status-only path; owner sees
  const {systemHealth}=await import('../workers/brua1-owner-admin/system-health.mjs');
  assert.equal((await systemHealth(req('/api/system-health'),env,now+901)).data.cooEngine.state,'stale_snapshot');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_commands').get().n,0);
- const html=await (await route(req(),env,opts)).text();assert.match(html,/Local COO Engine/);assert.match(html,/coo-health-status/);
+ const html=await (await route(req(),env,opts)).text();assert.match(html,/COO Engine — cloud and legacy status/);assert.match(html,/coo-health-status/);
 });
 
 test('COO dispatch pilot exact approval, separate machine identity and monotonic receipts',async t=>{
@@ -543,4 +543,42 @@ test('COO dispatch pilot exact approval, separate machine identity and monotonic
  assert.equal(listed.data.assignments[0].state,'completed');
  assert.equal(db.prepare('SELECT count(*) n FROM os_owner_inbox').get().n,1);
  assert.throws(()=>db.prepare("UPDATE os_coo_dispatch SET topic='changed' WHERE id=?").run(id));
+});
+
+test('authenticated owner sees cloud queue and nine receipt-backed department statuses, not stale local uptime',async t=>{
+ const {db,env}=consolidatedFixture(t);
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-schema.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-nine-dept-migration.sql',import.meta.url),'utf8'));
+ // Isolated shape of the separately deployed cloud ledger, not a production migration.
+ db.exec(`CREATE TABLE cloud_coo_control(singleton INTEGER PRIMARY KEY,enabled INTEGER NOT NULL,fresh_after INTEGER NOT NULL);
+ INSERT INTO cloud_coo_control VALUES(1,0,0);
+ CREATE TABLE cloud_coo_tasks(id TEXT PRIMARY KEY, revision TEXT NOT NULL, department TEXT NOT NULL, idempotency_key TEXT, inputs TEXT, approved_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL, worker TEXT, lease_until INTEGER, event_id INTEGER NOT NULL, updated_at INTEGER NOT NULL, progress INTEGER NOT NULL, evidence TEXT NOT NULL, output_location TEXT);
+ CREATE TRIGGER fixture_cloud_projection AFTER INSERT ON cloud_coo_tasks BEGIN
+ INSERT INTO os_coo_dispatch_receipts(id,revision,event_id,state,evidence_count,received_at) VALUES(NEW.id,NEW.revision,NEW.event_id,NEW.state,json_array_length(NEW.evidence),NEW.updated_at); END;`);
+ db.prepare('UPDATE cloud_coo_control SET enabled=1,fresh_after=? WHERE singleton=1').run(now-100);
+ const add=(recipient,department,status,approved,updated,lease,revoked=false)=>{
+   const id='coo-'+crypto.randomUUID(),revision='b'.repeat(64);
+   db.prepare('INSERT INTO os_approval_requests VALUES(?,?,?,?,?)').run(id,revision,'Fixture title','Fixture scope',approved-1);
+   db.prepare('INSERT INTO os_approval_decisions VALUES(?,?,?,?)').run(id,revision,'approved',approved);
+   db.prepare('INSERT INTO os_coo_dispatch VALUES(?,?,?,?,?)').run(id,revision,recipient,'fixture '+id,approved-1);
+   const evidence=status==='completed'?JSON.stringify([{evidence_type:'private report',uri:'https://drive.google.com/file/d/FixtureFile01234567890/view',sha256:'a'.repeat(64)}]):'[]';
+   db.prepare('INSERT INTO cloud_coo_tasks(id,revision,department,idempotency_key,inputs,approved_at,expires_at,state,worker,lease_until,event_id,updated_at,progress,evidence,output_location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,revision,department,'fixture-'+id,'{}',approved,now+3600,status,status==='offered'?null:'fixture-worker',lease,2,updated,status==='completed'?100:0,evidence,status==='completed'?'https://drive.google.com/file/d/FixtureFile01234567890/view':null);
+   if(revoked)db.prepare('INSERT INTO cloud_coo_revocations VALUES(?,?,?)').run(id,'fixture revoked',now);
+ };
+ add('amazon_kdp','amazon_kdp_affiliate','completed',now-150,now-110,now+100);
+ add('publishing','publishing_scheduling','completed',now-90,now-20,now+100);
+ add('audience','audience_intelligence_analytics','claimed',now-80,now-40,now-10);
+ add('website_seo','website_seo_management','completed',now-80,now-10,now+100,true);
+ assert.equal((await route(req('/api/system-health',''),env,opts)).status,403);
+ let {cooEngine:h}=await (await route(req('/api/system-health'),env,opts)).json();
+ assert.equal(h.state,'cloud_enabled');assert.equal(h.completedDepartments,2);assert.equal(h.completedSinceCutoverDepartments,1);assert.equal(h.departments.length,9);
+ assert.equal(h.departments.find(d=>d.department==='audience_intelligence_analytics').expiredActive,1);
+ assert.equal(h.departments.find(d=>d.department==='website_seo_management').counts.completed,0);
+ assert.equal(h.departments.find(d=>d.department==='music_theory_production').latestReceipt,null);
+ assert.ok(!JSON.stringify(h).includes('fixture-worker'));assert.ok(!JSON.stringify(h).includes('idempotency_key'));
+ db.exec('UPDATE cloud_coo_control SET enabled=0 WHERE singleton=1');
+ ({cooEngine:h}=await (await route(req('/api/system-health'),env,opts)).json());
+ assert.equal(h.state,'cloud_paused');assert.equal(h.completedDepartments,2);
+ const html=await (await route(req(),env,opts)).text();
+ assert.match(html,/Cloud queue enabled/);assert.match(html,/not a live worker heartbeat/);assert.doesNotMatch(html,/awaiting local import/);
 });

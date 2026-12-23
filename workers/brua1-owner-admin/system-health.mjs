@@ -11,9 +11,23 @@ export function validateSnapshot(source,data){
  if(data.metrics.some(m=>!m||Object.keys(m).sort().join(',')!=='label,value'||!clean(m.label)||!(Number.isFinite(m.value)||(typeof m.value==='string'&&clean(m.value,160)))))return null;
  return {scope:data.scope,metrics:data.metrics.map(({label,value})=>({label,value}))};
 }
+const cloudDepartments=['music_production_content','daily_affirmations','quality_control_compliance','music_theory_production','publishing_scheduling','digital_asset_rights_management','amazon_kdp_affiliate','audience_intelligence_analytics','website_seo_management'];
+const cloudStates=['offered','claimed','acknowledged','in_progress','completed','blocked','failed'];
+// All values are read from the live cloud receipt ledger. A receipt is not a bot heartbeat.
+async function cloudHealth(db,now){
+ if(!await table(db,'cloud_coo_control'))return null;
+ if(!await table(db,'cloud_coo_tasks')||!await table(db,'os_coo_dispatch_receipts'))return {state:'unavailable'};
+ const control=await db.prepare('SELECT enabled,fresh_after FROM cloud_coo_control WHERE singleton=1').bind().first();
+ if(!control||![0,1].includes(control.enabled)||!Number.isSafeInteger(control.fresh_after)||control.fresh_after>now+60)return {state:'unavailable'};
+ const rows=(await db.prepare(`SELECT t.department,t.state,COUNT(*) AS n,MAX(t.updated_at) AS latest, SUM(CASE WHEN t.state='completed' AND t.approved_at>=? THEN 1 ELSE 0 END) AS completed_since_cutover, SUM(CASE WHEN t.state IN ('claimed','acknowledged','in_progress') AND (t.lease_until<=? OR t.expires_at<=?) THEN 1 ELSE 0 END) AS expired_active FROM cloud_coo_tasks t JOIN os_coo_dispatch_receipts r ON r.id=t.id AND r.revision=t.revision AND r.event_id=t.event_id AND r.state=t.state WHERE NOT EXISTS(SELECT 1 FROM cloud_coo_revocations v WHERE v.id=t.id) GROUP BY t.department,t.state`).bind(control.fresh_after,now,now).all()).results;
+ const departments=cloudDepartments.map(department=>({department,counts:Object.fromEntries(cloudStates.map(s=>[s,0])),latestReceipt:null,completedSinceCutover:0,expiredActive:0}));
+ for(const r of rows){const d=departments.find(x=>x.department===r.department);if(!d||!cloudStates.includes(r.state)||!Number.isSafeInteger(r.n)||r.n<0||!Number.isSafeInteger(r.latest)||r.latest>now+60||!Number.isSafeInteger(r.completed_since_cutover)||!Number.isSafeInteger(r.expired_active))continue;d.counts[r.state]=r.n;d.latestReceipt=Math.max(d.latestReceipt??0,r.latest);d.completedSinceCutover+=r.completed_since_cutover;d.expiredActive+=r.expired_active;}
+ return {state:control.enabled?'cloud_enabled':'cloud_paused',observedAt:now,cutoverAt:control.fresh_after,departments,completedDepartments:departments.filter(d=>d.counts.completed>0).length,completedSinceCutoverDepartments:departments.filter(d=>d.completedSinceCutover>0).length};
+}
 // Observation age and each local worker heartbeat are separate; neither proves current uptime.
 async function cooHealth(db,now){
  try{
+  const cloud=await cloudHealth(db,now);if(cloud)return cloud;
   if(!await table(db,'os_coo_engine_health'))return {state:'not_connected'};
   const row=await db.prepare('SELECT observed_at,received_at,payload FROM os_coo_engine_health WHERE singleton=1').bind().first();
   if(!row)return {state:'not_connected'};
