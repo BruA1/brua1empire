@@ -549,7 +549,12 @@ test('authenticated owner sees cloud queue and nine receipt-backed department st
  const {db,env}=consolidatedFixture(t);
  db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-schema.sql',import.meta.url),'utf8'));
  db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-nine-dept-migration.sql',import.meta.url),'utf8'));
- db.exec(await readFile(new URL('../workers/brua1-coo-cloud-stage/cloud-coo-schema.sql',import.meta.url),'utf8'));
+ // Isolated shape of the separately deployed cloud ledger, not a production migration.
+ db.exec(`CREATE TABLE cloud_coo_control(singleton INTEGER PRIMARY KEY,enabled INTEGER NOT NULL,fresh_after INTEGER NOT NULL);
+ INSERT INTO cloud_coo_control VALUES(1,0,0);
+ CREATE TABLE cloud_coo_tasks(id TEXT PRIMARY KEY, revision TEXT NOT NULL, department TEXT NOT NULL, idempotency_key TEXT, inputs TEXT, approved_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL, worker TEXT, lease_until INTEGER, event_id INTEGER NOT NULL, updated_at INTEGER NOT NULL, progress INTEGER NOT NULL, evidence TEXT NOT NULL, output_location TEXT);
+ CREATE TRIGGER fixture_cloud_projection AFTER INSERT ON cloud_coo_tasks BEGIN
+ INSERT INTO os_coo_dispatch_receipts(id,revision,event_id,state,evidence_count,received_at) VALUES(NEW.id,NEW.revision,NEW.event_id,NEW.state,json_array_length(NEW.evidence),NEW.updated_at); END;`);
  db.prepare('UPDATE cloud_coo_control SET enabled=1,fresh_after=? WHERE singleton=1').run(now-100);
  const add=(recipient,department,status,approved,updated,lease,revoked=false)=>{
    const id='coo-'+crypto.randomUUID(),revision='b'.repeat(64);
