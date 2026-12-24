@@ -1,0 +1,24 @@
+name: Verify private COO handoff stage
+on:
+  pull_request:
+    paths:
+      - 'workers/brua1-coo-handoff-stage/**'
+      - '.github/workflows/coo-handoff-stage-verify.yml'
+  push:
+    branches: [coo-handoff-isolated-stage]
+    paths:
+      - 'workers/brua1-coo-handoff-stage/**'
+      - '.github/workflows/coo-handoff-stage-verify.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Isolated readiness, auth, receipts, and connector proof
+        run: node --test workers/brua1-coo-handoff-stage/*.test.mjs
