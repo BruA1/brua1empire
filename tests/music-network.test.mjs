@@ -185,7 +185,7 @@ test("community account opens on signup and signed-in community views skip order
   assert.equal(get("legacy-mode").hidden,true);
   assert.equal(get("store-library").hidden,true);
   assert.equal(get("form-title").textContent,"Create account");
-  assert.deepEqual(requests,["/api/customer/config","/api/customer/me"]);
+  assert.deepEqual(requests,signedIn?["/api/customer/config","/api/customer/me","/soundlab/api/projects"]:["/api/customer/config","/api/customer/me"]);
   if(signedIn)assert.equal(get("dashboard").hidden,false);
   else{assert.equal(get("entry").hidden,false);assert.equal(get("email-code").required,true);assert.equal(get("legacy-key").required,false);}
  }

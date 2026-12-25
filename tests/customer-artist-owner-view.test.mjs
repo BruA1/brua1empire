@@ -3,13 +3,14 @@ import fs from "node:fs";
 import test from "node:test";
 const html=fs.readFileSync(new URL("../customer-account.html",import.meta.url),"utf8");
 const js=fs.readFileSync(new URL("../customer-account.js",import.meta.url),"utf8");
-async function open(profile,{directory=true,community=true,mediaReady=false,existingTrack=false}={}){
+async function open(profile,{directory=true,community=true,mediaReady=false,existingTrack=false,projectsReady=false}={}){
  const elements=new Map(),calls=[];
- const get=id=>{if(!elements.has(id))elements.set(id,{id,hidden:new RegExp('id="'+id+'"[^>]*\\bhidden\\b').test(html),value:"",dataset:{},events:{},attrs:{},getAttribute(k){return this.attrs[k]||null},removeAttribute(k){delete this.attrs[k];delete this[k];},append(){},reportValidity:()=>true,focus(){this.focused=true},setAttribute(k,v){this.attrs[k]=v},addEventListener(k,fn){this.events[k]=fn},reset(){},replaceChildren(){}});return elements.get(id);};
+ const get=id=>{if(!elements.has(id))elements.set(id,{id,hidden:new RegExp('id="'+id+'"[^>]*\\bhidden\\b').test(html),value:"",dataset:{},events:{},attrs:{},getAttribute(k){return this.attrs[k]||null},removeAttribute(k){delete this.attrs[k];delete this[k];},children:[],get childElementCount(){return this.children.length},append(...nodes){this.children.push(...nodes)},reportValidity:()=>true,focus(){this.focused=true},setAttribute(k,v){this.attrs[k]=v},addEventListener(k,fn){this.events[k]=fn},reset(){},replaceChildren(){this.children=[]}});return elements.get(id);};
  function fetch(url,opts){
   const key=url.split("/").pop();calls.push({key,opts});
   let data, status=200;
-  if(url==="/api/listening-room/me"){if(!mediaReady){status=503;data={error:"Locked"};}else data={artist:{id:"m1",name:"Nova",hasPhoto:false},mediaShared:false,tracks:existingTrack?[{id:"t1",title:"Sample WAV",genre:"Rock"}]:[]};}
+  if(url==="/soundlab/api/projects"){if(!projectsReady){status=403;data={error:"Not invited"};}else data={slots:[{slot:1,occupied:true,title:"My mix",size:1024,updated:"2026-12-25T00:00:00Z"}]};}
+  else if(url==="/api/listening-room/me"){if(!mediaReady){status=503;data={error:"Locked"};}else data={artist:{id:"m1",name:"Nova",hasPhoto:false},mediaShared:false,tracks:existingTrack?[{id:"t1",title:"Sample WAV",genre:"Rock"}]:[]};}
   else if(url.startsWith("/api/listening-room/")){data={};}
   else if(key==="config")data={enabled:true,privateArtistProfile:true,publicArtistDirectory:directory};
   else if(key==="me")data={customer:{displayName:"Member",email:"private@example.com"}};
@@ -18,7 +19,7 @@ async function open(profile,{directory=true,community=true,mediaReady=false,exis
   return Promise.resolve({ok:status===200,status,json:()=>Promise.resolve(data)});
  }
  const location={hash:"#artist-profile",search:community?"?view=community":"",origin:"https://brua1.com"};
- const document={getElementById:get,querySelectorAll:()=>[],body:{dataset:{}},createElement:()=>({addEventListener(){},setAttribute(){},append(){}})};
+ const document={getElementById:get,querySelectorAll:()=>[],body:{dataset:{}},createTextNode:text=>({textContent:text}),createElement:()=>({children:[],addEventListener(){},setAttribute(){},append(...nodes){this.children.push(...nodes)}})};
  new Function("document","location","fetch",js)(document,location,fetch);
  await new Promise(resolve=>setImmediate(resolve));
  return {get,calls};
@@ -35,7 +36,7 @@ test("saved artist opens on profile view, editor hidden until clicked",async()=>
  assert.equal(get("artist-owner-bio").textContent,"Original beats");
  assert.equal(get("artist-owner-photo").hidden,true);
  assert.match(get("artist-owner-visibility").textContent,/Private/);
- assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile","me"]);
+ assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile","me","projects"]);
  get("artist-edit").events.click();
  assert.equal(get("artist-form").hidden,false);
  assert.equal(get("artist-edit").attrs["aria-expanded"],"true");
@@ -107,3 +108,5 @@ test("connected owner has native tracks and can upload with rights or set sharin
  assert.equal(share.opts.method,"PUT");
  assert.deepEqual(JSON.parse(share.opts.body),{shared:true});
 });
+
+test("SoundLab profile library appears only for an authorized beta account and links to its private project",async()=>{const invited=await open({name:"Nova",genre:"Jazz",bio:"",visible:false},{projectsReady:true});assert.equal(invited.get("soundlab-projects").hidden,false);const row=invited.get("soundlab-profile-list").children[0];assert.equal(row.children[0].textContent,"My mix");assert.equal(row.children[0].href,"/soundlab/?project=1");const denied=await open({name:"Other",genre:"Jazz",bio:"",visible:false});assert.equal(denied.get("soundlab-projects").hidden,true);});
