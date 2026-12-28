@@ -150,7 +150,7 @@ for(const l of lessons){const file=l.slug+".html",url=origin+"/"+l.slug,embed="h
 if(live){const h=await(await get(origin+"/learning-center")).text();for(const l of lessons)assert(h.includes('href="/'+l.slug+'"'));}
 
 // The library itself must play every dedicated lesson and preserve additional legacy videos.
-const extraLibraryVideos=["lneWd0WQ0nU","veQyw4krMFc"];
+const extraLibraryVideos=["lneWd0WQ0nU","veQyw4krMFc","pwJKX9tx-5g","QLj9xivI_sY","iPnzSb1HenY"];
 function checkLibrary(html) {
   const expected=[...lessons.map(l=>l.id),...extraLibraryVideos];
   const frames=[...html.matchAll(/<iframe\b[^>]*\bsrc="https:\/\/www\.youtube-nocookie\.com\/embed\/([A-Za-z0-9_-]{11})"[^>]*>/g)];
