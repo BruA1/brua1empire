@@ -180,13 +180,13 @@ test("community account opens on signup and signed-in community views skip order
  for(const signedIn of [false,true]){
   const el=new Map(),requests=[];
   const get=id=>{if(!el.has(id))el.set(id,{addEventListener(){},reset(){},textContent:"",value:""});return el.get(id);};
-  new Script(code).runInNewContext({URLSearchParams,location:{search:"?view=community"},document:{getElementById:get,querySelectorAll:()=>[],createElement:()=>({}),head:{append:s=>s.onload()}},window:{turnstile:{render:()=>1}},fetch:async url=>{requests.push(url);return {ok:url.endsWith("/config")||signedIn,json:async()=>url.endsWith("/config")?{enabled:true,siteKey:"test",termsVersion:"v1"}:signedIn?{customer:{displayName:"Tester",email:"tester@example.invalid"}}:{error:"Sign in required"}};}});
+  new Script(code).runInNewContext({URLSearchParams,location:{search:"?view=community"},document:{getElementById:get,querySelectorAll:()=>[],createElement:()=>({}),head:{append:s=>s.onload()}},window:{turnstile:{render:()=>1}},fetch:async (url,opts)=>{requests.push(url);if(url==="/soundlab/"){assert.equal(opts.method,"HEAD");return {ok:false,status:403};}return {ok:url.endsWith("/config")||signedIn,json:async()=>url.endsWith("/config")?{enabled:true,siteKey:"test",termsVersion:"v1"}:signedIn?{customer:{displayName:"Tester",email:"tester@example.invalid"}}:{error:"Sign in required"}};}});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(get("legacy-mode").hidden,true);
   assert.equal(get("store-library").hidden,true);
   assert.equal(get("form-title").textContent,"Create account");
-  assert.deepEqual(requests,signedIn?["/api/customer/config","/api/customer/me","/soundlab/api/projects"]:["/api/customer/config","/api/customer/me"]);
-  if(signedIn)assert.equal(get("dashboard").hidden,false);
+  assert.deepEqual(requests,signedIn?["/api/customer/config","/api/customer/me","/soundlab/"]:["/api/customer/config","/api/customer/me"]);
+  if(signedIn){assert.equal(get("dashboard").hidden,false);assert.equal(get("soundlab-beta-request").hidden,false);assert.equal(get("soundlab-beta-check").hidden,true);}
   else{assert.equal(get("entry").hidden,false);assert.equal(get("email-code").required,true);assert.equal(get("legacy-key").required,false);}
  }
 });
