@@ -3,13 +3,14 @@ import fs from "node:fs";
 import test from "node:test";
 const html=fs.readFileSync(new URL("../customer-account.html",import.meta.url),"utf8");
 const js=fs.readFileSync(new URL("../customer-account.js",import.meta.url),"utf8");
-async function open(profile,{directory=true,community=true,mediaReady=false,existingTrack=false,projectsReady=false,projectStatus=403,email="private@example.com"}={}){
+async function open(profile,{directory=true,community=true,mediaReady=false,existingTrack=false,projectsReady=false,projectStatus=403,accessStatus=projectsReady?200:projectStatus,email="private@example.com"}={}){
  const elements=new Map(),calls=[];
  const get=id=>{if(!elements.has(id))elements.set(id,{id,hidden:new RegExp('id="'+id+'"[^>]*\\bhidden\\b').test(html),value:"",dataset:{},events:{},attrs:{},getAttribute(k){return this.attrs[k]||null},removeAttribute(k){delete this.attrs[k];delete this[k];},children:[],get childElementCount(){return this.children.length},append(...nodes){this.children.push(...nodes)},reportValidity:()=>true,focus(){this.focused=true},setAttribute(k,v){this.attrs[k]=v},addEventListener(k,fn){this.events[k]=fn},reset(){},replaceChildren(){this.children=[]}});return elements.get(id);};
  function fetch(url,opts){
   const key=url.split("/").pop();calls.push({key,opts});
   let data, status=200;
-  if(url==="/soundlab/api/projects"){if(!projectsReady){status=projectStatus;data={error:"Not invited"};}else data={slots:[{slot:1,occupied:true,title:"My mix",size:1024,updated:"2026-12-25T00:00:00Z"}]};}
+  if(url==="/soundlab/"){assert.equal(opts.method,"HEAD");if(accessStatus===0)return Promise.reject(Error("network"));status=accessStatus;data={};}
+  else if(url==="/soundlab/api/projects"){if(!projectsReady){status=projectStatus;data={error:"Not invited"};}else data={slots:[{slot:1,occupied:true,title:"My mix",size:1024,updated:"2026-12-25T00:00:00Z"}]};}
   else if(url==="/api/listening-room/me"){if(!mediaReady){status=503;data={error:"Locked"};}else data={artist:{id:"m1",name:"Nova",hasPhoto:false},mediaShared:false,tracks:existingTrack?[{id:"t1",title:"Sample WAV",genre:"Rock"}]:[]};}
   else if(url.startsWith("/api/listening-room/")){data={};}
   else if(key==="config")data={enabled:true,privateArtistProfile:true,publicArtistDirectory:directory};
@@ -36,7 +37,7 @@ test("saved artist opens on profile view, editor hidden until clicked",async()=>
  assert.equal(get("artist-owner-bio").textContent,"Original beats");
  assert.equal(get("artist-owner-photo").hidden,true);
  assert.match(get("artist-owner-visibility").textContent,/Private/);
- assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile","me","projects"]);
+ assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile","me",""]);
  get("artist-edit").events.click();
  assert.equal(get("artist-form").hidden,false);
  assert.equal(get("artist-edit").attrs["aria-expanded"],"true");
@@ -115,3 +116,7 @@ test("SoundLab profile library appears only for an authorized beta account and l
 test("signed-in uninvited community member can voluntarily request beta with registered email",async()=>{const {get,calls}=await open({name:"Nova",genre:"Jazz",bio:"",visible:false},{email:"nova+studio@example.com"});assert.equal(get("soundlab-beta-request").hidden,false);const u=new URL(get("soundlab-beta-email").href);assert.equal(u.protocol,"mailto:");assert.equal(u.pathname,"brua1@brua1.com");assert.equal(u.searchParams.get("subject"),"SoundLab Beta Access Request");assert.match(u.searchParams.get("body"),/My registered community email: nova\+studio@example\.com/);assert.equal(u.searchParams.has("bcc"),false);assert.equal(calls.some(c=>c.opts?.method==="POST"||c.opts?.method==="PUT"),false);assert.equal(get("soundlab-projects").hidden,true);});
 test("invited profiles retain private projects; request hidden for invited, non-community or expired session",async()=>{assert.equal((await open(null,{projectsReady:true})).get("soundlab-beta-request").hidden,true);assert.equal((await open(null,{community:false})).get("soundlab-beta-request").hidden,true);assert.equal((await open(null,{projectStatus:401})).get("soundlab-beta-request").hidden,true);});
 test("request draft handles invalid account email safely and offers manual fallback",async()=>{const {get}=await open(null,{email:"x@example.com\\r\\nBcc: bad@example.com"});const u=new URL(get("soundlab-beta-email").href);assert.equal(u.pathname,"brua1@brua1.com");assert.equal(u.searchParams.has("bcc"),false);assert.match(u.searchParams.get("body"),/\[enter your account email\]/);assert.match(html,/If your email app does not open/);});
+
+test("approved beta can open even if private project storage is temporarily unavailable",async()=>{const {get}=await open(null,{accessStatus:200,projectStatus:503});assert.equal(get("soundlab-beta-request").hidden,true);assert.equal(get("soundlab-beta-check").hidden,true);assert.equal(get("soundlab-projects").hidden,false);assert.match(get("soundlab-profile-status").textContent,/beta access is approved/);});
+test("temporary access-check failures never imply an invitation is missing",async()=>{for(const status of [0,404,429,503]){const {get,calls}=await open(null,{accessStatus:status});assert.equal(get("soundlab-beta-request").hidden,true);assert.equal(get("soundlab-projects").hidden,true);assert.equal(get("soundlab-beta-check").hidden,false);assert.match(get("soundlab-beta-check-status").textContent,/could not be checked/);assert.equal(calls.some(x=>x.key==="projects"),false);}});
+test("expired access offers sign-in rather than a new invitation",async()=>{const {get}=await open(null,{accessStatus:401});assert.equal(get("soundlab-beta-request").hidden,true);assert.equal(get("soundlab-beta-check").hidden,false);assert.match(get("soundlab-beta-check-status").textContent,/sign in again/);});
