@@ -434,6 +434,7 @@ test('dedicated platform charts render actual observations, gaps, metric switchi
  assert.equal(yt.filter(n=>n.tag==='text'&&n.textContent==='—').length,2);
  assert.ok(yt.some(n=>n.textContent==='4,687'));assert.ok(yt.some(n=>n.textContent==='1,100'));
  const picker=yt.find(n=>n.tag==='select');picker.value='audience';picker.onchange();assert.equal(walk(cards[1]).filter(n=>n.tag==='rect').length,5);
+ metricool.metrics.push({label:'youtube daily counter change 2026-11-23',value:'[120,130,140,150,160,170,180]'});ctx.renderPlatformAnalytics({metricool},{});const counterCard=get('analytics-cards').children[1],counterPicker=walk(counterCard).find(n=>n.tag==='select');assert.equal(counterPicker.value,'counter');assert.equal(walk(counterCard).filter(n=>n.tag==='rect').length,7);assert.ok(walk(counterCard).some(n=>n.textContent.includes('Not the official daily Studio')));counterPicker.value='views';counterPicker.onchange();assert.equal(walk(counterCard).filter(n=>n.tag==='rect').length,5);
  assert.ok(walk(cards[4]).some(n=>n.textContent==='No verified report connected'));
  assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-11-23',value:'[1,-2,3,4,5,6,7]'}],'youtube','views'),null);
  assert.equal(ctx.analyticsSeries([{label:'youtube daily views 2026-02-30',value:'[1,2,3,4,5,6,7]'}],'youtube','views'),null);
