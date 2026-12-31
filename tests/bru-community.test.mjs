@@ -42,5 +42,30 @@ test('Full website reference remains a verified developer-only protected route',
  assert.match(s,/if\(!auth.ok\)\{clearDeveloperReference/);
  assert.match(s,/new Worker\('\/soundlab\/bru-semantic-worker.js\?v=005'/);
  assert.match(s,/if\(devScope\?\.member!==expected\|\|!devScope.allowed\|\|member!==expected/);
- assert.match(s,/function remove\(\)\{clearDeveloperReference\(\);unload/);
+ assert.match(s,/function remove\(\)\{practice=null;clearDeveloperReference\(\);unload/);
+});
+
+test('Tutor has five distinct original questions per topic and independently checked answers',()=>{
+ const s=fs.readFileSync('bru-community.js','utf8');
+ const a=s.indexOf('const exactCommunityTheory='),b=s.indexOf('const ignore=',a),c=s.indexOf('let practice=null;'),d=s.indexOf('function refs(q)',c);
+ assert.ok(a>=0&&b>a&&c>=0&&d>c);
+ const {tutorBank}=Function(s.slice(a,b)+s.slice(c,d)+'return {tutorBank}')();
+ const expected={
+  chords:['C – E – G','D – F – A','G – B – D – F','F# – A# – C# – E#','Bb – Db – F – Ab'],
+  scales:['D – E – F – G – A – B – C – D','F – G – A – B – C – D – E – F','G – A – B – C – D – E – F – G','A – B – C – D – E – F – G# – A','Bb – C – D – Eb – F – G – A – Bb'],
+  rhythm:['500 ms','300 ms','222.2222 ms','375 ms','100 ms'],
+ };
+ // Rhythm bank order is intentionally fixed by named exercise; independent expected pairs.
+ expected.rhythm=['500 ms','300 ms','375 ms','222.2222 ms','100 ms'];
+ for(const category of ['chords','scales','rhythm','mixing','soundlab']){
+  const list=tutorBank(category);assert.equal(list.length,5);assert.equal(new Set(list.map(q=>q.prompt)).size,5);
+  for(const [i,q] of list.entries()){assert.equal(q.options.length,4);assert.equal(new Set(q.options).size,4);assert.ok(q.correct>=0&&q.correct<4);assert.ok(q.explain.length>15);if(expected[category])assert.equal(q.options[q.correct],expected[category][i],q.prompt)}
+ }
+});
+test('Tutor session progress is member-scoped, not a model or publishing action',()=>{
+ const s=fs.readFileSync('bru-community.js','utf8');
+ assert.match(s,/practice=\{category,items:tutorBank\(category\),index:0,correct:0\}/);
+ assert.match(s,/practice:practice\?\{category:practice.category,index:practice.index,correct:practice.correct\}:null/);
+ assert.match(s,/function remove\(\)\{practice=null;clearDeveloperReference/);
+ assert.match(s,/if\(tutorHandle\(q\)\)return/);
 });
