@@ -71,3 +71,7 @@
 !community-chat.html
 !community-chat.css
 !community-chat.js
+
+# Member assistant shell; private knowledge and model routes remain authenticated.
+!bru-community.js
+!bru-community.css

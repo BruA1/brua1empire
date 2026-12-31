@@ -5,6 +5,9 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "bru-community.js"
+      - "bru-community.css"
+      - "tests/bru-community.test.mjs"
       - "analytics.js"
       - "analytics.css"
       - "scripts/validate-analytics.mjs"
@@ -72,6 +75,9 @@ on:
       - ".assetsignore"
       - "wrangler.jsonc"
       - "sitemap.xml"
+      - "bru-community.js"
+      - "bru-community.css"
+      - "tests/bru-community.test.mjs"
       - "analytics.js"
       - "analytics.css"
       - "scripts/validate-analytics.mjs"
@@ -162,6 +168,8 @@ jobs:
           node scripts/validate-video-lessons.mjs --external
           python3 scripts/validate-video-sitemap.py
           node scripts/notify-indexnow.mjs --check
+          node --check bru-community.js
+          node --test tests/bru-community.test.mjs
           node --check resources.js
           node --check founding-members.js
       - name: Verify Cloudflare static assets are allowlisted, no private master keys
