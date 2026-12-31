@@ -9,6 +9,7 @@ import {approvalIntake} from "./approval-intake.mjs";
 import {centralBrain} from "./central-brain.mjs";
 import {systemHealth} from "./system-health.mjs";
 import {ownerInbox,communityOperations,hasOwnerInbox} from "./owner-inbox.mjs";
+import {soundlabBetaAdmin} from "./soundlab-beta-admin.mjs";
 const headers={"Cache-Control":"private, no-store, max-age=0","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow, noarchive","Permissions-Policy":"camera=(), microphone=(), geolocation=()","Cross-Origin-Resource-Policy":"same-origin"};
 const json=(data,status=200)=>Response.json(data,{status,headers});
 export async function route(request,env,opts={}){
@@ -17,6 +18,7 @@ export async function route(request,env,opts={}){
  const origin=env.OWNER_ADMIN_ORIGIN??"https://admin.brua1.com";
  if(typeof origin!=="string"||!/^https:\/\/(?:admin\.brua1\.com|brua1-owner-admin\.[a-z0-9-]+\.workers\.dev)$/.test(origin)||url.origin!==origin)return json({error:"Not found"},404);
  if(!await authorized(request,env,opts))return json({error:"Owner sign-in required"},403);
+ if(url.pathname==="/api/soundlab-beta"){const result=await soundlabBetaAdmin(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/google-realtime"){const result=await googleRealtime(request,env,opts.googleRealtime??{});return json(result.data,result.status);}
  if(url.pathname==="/api/coo-dispatch"){const result=await dispatchOwner(request,env,origin);return json(result.data,result.status);}
  if(url.pathname==="/api/owner-inbox"){const result=await ownerInbox(request,env,origin);return json(result.data,result.status);}
