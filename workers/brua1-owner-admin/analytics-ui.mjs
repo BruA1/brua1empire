@@ -34,6 +34,15 @@ function analyticsGraph(series,color,title){
  series.values.forEach((v,i)=>{const tr=analyticsNode('tr');tr.append(analyticsNode('td',series.days[i]),analyticsNode('td',v===null?'Unavailable':analyticsValue(v)));table.append(tr)});details.append(summary,table);wrap.append(details);return wrap
 }
 const metricText={active_users:'Active users',sessions:'Sessions',screen_page_views:'Page views',clicks:'Clicks',ordered_items:'Ordered items',shipped_items:'Shipped items',returned_items:'Returned items',commission_usd:'Affiliate commissions (USD)',onsite_commission_usd:'Onsite commissions (USD)',orders:'Orders',units_sold:'Units sold',estimated_royalties_usd:'Estimated royalties (USD)'};
+function renderGaTraffic(card,report){
+ const panel=analyticsNode('div',undefined,'ga-traffic-breakdowns');
+ if(!report||!Array.isArray(report.channels)||!Array.isArray(report.devices)){panel.append(analyticsNode('p','Traffic source and device breakdown not yet verified.'));card.append(panel);return}
+ panel.append(analyticsNode('h4','Website traffic breakdown'),analyticsNode('p','Month to date: '+report.periodStart+' to '+report.periodEnd+' · checked '+date(report.observedAt)+' CT.'+(report.state==='stale_snapshot'?' Older report.':'')));
+ for(const [title,rows] of [['Traffic sources',report.channels],['Devices',report.devices]]){
+  panel.append(analyticsNode('h4',title));const table=analyticsNode('table');table.setAttribute('aria-label',title);const thead=analyticsNode('thead'),header=analyticsNode('tr');header.append(analyticsNode('th','Category'),analyticsNode('th','Sessions'),analyticsNode('th','Page views'));thead.append(header);table.append(thead);const body=analyticsNode('tbody');
+  for(const row of rows){const tr=analyticsNode('tr');const label=title==='Devices'?row.label.replace(/^./,c=>c.toUpperCase()):row.label;tr.append(analyticsNode('td',label),analyticsNode('td',analyticsValue(row.sessions)),analyticsNode('td',analyticsValue(row.screen_page_views)));body.append(tr)}table.append(body);panel.append(table)
+ }panel.append(analyticsNode('p','Separate views of the same activity; do not add traffic-source and device counts together.'));card.append(panel)
+}
 function renderProviderReport(card,p,r){
  if(!r||!r.metrics){card.append(analyticsNode('p','No verified report connected','status-label'),analyticsNode('p',p.key==='google_analytics'?'Website traffic and Google Realtime are separate reports.':'No numbers published here until an authorized provider report is available.'));return;}
  card.append(analyticsNode('p',r.state==='stale_snapshot'?'Older report · not current':'Latest verified report','status-label'));
@@ -42,6 +51,7 @@ function renderProviderReport(card,p,r){
  for(const [key,value] of Object.entries(r.metrics)){if(!Object.hasOwn(metricText,key)||typeof value!=='number'||!Number.isFinite(value))continue;const label=metricText[key];const item=analyticsNode('div',undefined,'analytics-metric');item.append(analyticsNode('span',label),analyticsNode('strong',key.endsWith('_usd')?value.toLocaleString('en-US',{style:'currency',currency:'USD'}):analyticsValue(value)));list.append(item);}
  card.append(list);
  if(p.key==='google_analytics'&&r.monthToDate?.metrics){const m=r.monthToDate;card.append(analyticsNode('h4','Month to date'),analyticsNode('p',m.periodStart+' to '+m.periodEnd+' · checked '+date(m.observedAt)+' CT.'));const monthList=analyticsNode('div',undefined,'analytics-metrics');for(const [key,value] of Object.entries(m.metrics)){if(!['active_users','sessions','screen_page_views'].includes(key)||typeof value!=='number'||!Number.isFinite(value))continue;const item=analyticsNode('div',undefined,'analytics-metric');item.append(analyticsNode('span',metricText[key]),analyticsNode('strong',analyticsValue(value)));monthList.append(item)}card.append(monthList);}
+ if(p.key==='google_analytics')renderGaTraffic(card,r.trafficBreakdowns);
 }
 function renderPlatformAnalytics(snapshots,providerReports){
  const container=el('analytics-cards'),notice=el('analytics-notice');container.replaceChildren();
