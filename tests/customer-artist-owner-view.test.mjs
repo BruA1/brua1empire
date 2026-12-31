@@ -4,7 +4,7 @@ import test from "node:test";
 const html=fs.readFileSync(new URL("../customer-account.html",import.meta.url),"utf8");
 const js=fs.readFileSync(new URL("../customer-account.js",import.meta.url),"utf8");
 async function open(profile,{directory=true,community=true,mediaReady=false,existingTrack=false,projectsReady=false,projectStatus=403,accessStatus=projectsReady?200:projectStatus,email="private@example.com"}={}){
- const elements=new Map(),calls=[];
+ const elements=new Map(),calls=[];let requestStatus="not_requested";
  const get=id=>{if(!elements.has(id))elements.set(id,{id,hidden:new RegExp('id="'+id+'"[^>]*\\bhidden\\b').test(html),value:"",dataset:{},events:{},attrs:{},getAttribute(k){return this.attrs[k]||null},removeAttribute(k){delete this.attrs[k];delete this[k];},children:[],get childElementCount(){return this.children.length},append(...nodes){this.children.push(...nodes)},reportValidity:()=>true,focus(){this.focused=true},setAttribute(k,v){this.attrs[k]=v},addEventListener(k,fn){this.events[k]=fn},reset(){},replaceChildren(){this.children=[]}});return elements.get(id);};
  function fetch(url,opts){
   const key=url.split("/").pop();calls.push({key,opts});
@@ -13,6 +13,7 @@ async function open(profile,{directory=true,community=true,mediaReady=false,exis
   else if(url==="/soundlab/api/projects"){if(!projectsReady){status=projectStatus;data={error:"Not invited"};}else data={slots:[{slot:1,occupied:true,title:"My mix",size:1024,updated:"2026-12-25T00:00:00Z"}]};}
   else if(url==="/api/listening-room/me"){if(!mediaReady){status=503;data={error:"Locked"};}else data={artist:{id:"m1",name:"Nova",hasPhoto:false},mediaShared:false,tracks:existingTrack?[{id:"t1",title:"Sample WAV",genre:"Rock"}]:[]};}
   else if(url.startsWith("/api/listening-room/")){data={};}
+  else if(key==="soundlab-beta-request"){if(opts.method==="POST"){assert.deepEqual(JSON.parse(opts.body),{});assert.equal(opts.headers["X-BruA1-Request"],"1");requestStatus="requested";}data={status:requestStatus,requestedAt:requestStatus==="requested"?123:null};}
   else if(key==="config")data={enabled:true,privateArtistProfile:true,publicArtistDirectory:directory};
   else if(key==="me")data={customer:{displayName:"Member",email}};
   else if(key==="artist-profile"){if(opts.body)profile=JSON.parse(opts.body);data={profile,defaultName:"Member"};}
@@ -37,7 +38,7 @@ test("saved artist opens on profile view, editor hidden until clicked",async()=>
  assert.equal(get("artist-owner-bio").textContent,"Original beats");
  assert.equal(get("artist-owner-photo").hidden,true);
  assert.match(get("artist-owner-visibility").textContent,/Private/);
- assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile","me",""]);
+ assert.deepEqual(calls.map(c=>c.key),["config","me","artist-profile","me","","soundlab-beta-request"]);
  get("artist-edit").events.click();
  assert.equal(get("artist-form").hidden,false);
  assert.equal(get("artist-edit").attrs["aria-expanded"],"true");
@@ -157,7 +158,9 @@ test("refresh of check-email page does not submit another registration or render
  const t=await openSignup({step:"check-email"});assert.deepEqual(t.calls.map(c=>c.key),["config","me"]);assert.equal(t.stats().rendered,0);assert.equal(t.get("signup-confirmation").hidden,false);assert.equal(t.get("entry").hidden,true);
 });
 test("verified member and confirmation-link arrival bypass the pending page; sign-in link opens login",async()=>{
- const signed=await openSignup({signed:true});assert.deepEqual(signed.calls.map(c=>c.key),["config","me","confirm-registration","me",""]);assert.equal(signed.get("dashboard").hidden,false);assert.equal(signed.get("signup-confirmation").hidden,true);assert.match(signed.urls[0],/step=confirm/);
+ const signed=await openSignup({signed:true});assert.deepEqual(signed.calls.map(c=>c.key),["config","me","confirm-registration","me","","soundlab-beta-request"]);assert.equal(signed.get("dashboard").hidden,false);assert.equal(signed.get("signup-confirmation").hidden,true);assert.match(signed.urls[0],/step=confirm/);
  const existing=await openSignup({step:"check-email",alreadySignedIn:true});assert.equal(existing.get("dashboard").hidden,false);assert.equal(existing.get("signup-confirmation").hidden,true);
  const signin=await openSignup({step:"signin"});assert.equal(signin.get("form-title").textContent,"Sign in");assert.equal(signin.get("entry").hidden,false);assert.equal(signin.get("signup-confirmation").hidden,true);
 });
+
+test("beta request button records private application without granting access",async()=>{const {get,calls}=await open({name:"Nova",genre:"Jazz",bio:"",visible:false});assert.equal(get("soundlab-beta-submit").disabled,false);assert.equal(calls.filter(c=>c.key==="soundlab-beta-request"&&c.opts.method==="POST").length,0);await get("soundlab-beta-submit").events.click();assert.equal(get("soundlab-beta-submit").disabled,true);assert.match(get("soundlab-beta-status").textContent,/awaiting BruA1 approval/);assert.equal(calls.filter(c=>c.key==="soundlab-beta-request"&&c.opts.method==="POST").length,1);assert.equal(get("soundlab-projects").hidden,true);});

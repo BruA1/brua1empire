@@ -19,7 +19,8 @@ export async function soundlabBetaAdmin(request,env,origin,now=Math.floor(Date.n
   const capacity=async()=>Number((await first(db,"SELECT COUNT(*) AS n FROM soundlab_beta_admissions WHERE source<>'owner'")).n);
   if(request.method==='GET'){
    const rows=await all(db,"SELECT b.member_id AS id,m.display_name AS name,a.email,m.status,b.source,b.approved_at AS approvedAt FROM soundlab_beta_admissions b JOIN network_members m ON m.id=b.member_id LEFT JOIN network_password_accounts a ON a.member_id=m.id ORDER BY CASE b.source WHEN 'owner' THEN 0 ELSE 1 END,b.approved_at,m.display_name LIMIT 26");
-   return reply(200,{members:rows,count:await capacity(),capacity:CAPACITY});
+   const pending=await all(db,"SELECT r.member_id AS id,m.display_name AS name,a.email,r.requested_at AS requestedAt FROM soundlab_beta_requests r JOIN network_members m ON m.id=r.member_id JOIN network_password_accounts a ON a.member_id=m.id LEFT JOIN soundlab_beta_admissions b ON b.member_id=m.id WHERE b.member_id IS NULL AND m.status='ACTIVE' AND a.verified_at>0 ORDER BY r.requested_at,r.member_id LIMIT 1000");
+   return reply(200,{members:rows,pending,count:await capacity(),capacity:CAPACITY});
   }
   const length=Number(request.headers.get("Content-Length")||0);if(length>1024)return reply(400,{error:"Invalid submission."});
   const reader=request.body?.getReader();if(!reader)return reply(400,{error:"Invalid submission."});let received=0,bytes="";const decoder=new TextDecoder();while(true){const {done,value}=await reader.read();if(done)break;received+=value.byteLength;if(received>1024){await reader.cancel();return reply(400,{error:"Invalid submission."})}bytes+=decoder.decode(value,{stream:true})}bytes+=decoder.decode();

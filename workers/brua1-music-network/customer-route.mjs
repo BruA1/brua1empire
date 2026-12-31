@@ -3,6 +3,17 @@ import {CUSTOMER_TERMS,emailChallenge,customerRegister,beginCustomerSignup,compl
 const ORIGIN="https://brua1.com",COOKIE="__Host-brua1_customer",PENDING="__Host-brua1_pending_signup",TOKEN=/^[a-f0-9]{64}$/;
 const hash=x=>scopedHash(x,"customer");
 const artistOwner=(db,token,now)=>token?db.prepare("SELECT m.id,m.display_name FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0").bind(hash(token),now).first():null;
+async function betaRequest(db,token,now,input){
+ const member=await artistOwner(db,token,now);
+ if(!member)return response(401,{error:"Sign in to request beta access"});
+ if(input!==undefined){
+  if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).length!==0)return response(400,{error:"Invalid beta request"});
+  await db.prepare("INSERT OR IGNORE INTO soundlab_beta_requests(member_id,requested_at) SELECT m.id,? FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id WHERE s.token_hash=? AND m.id=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0 AND NOT EXISTS(SELECT 1 FROM soundlab_beta_admissions b WHERE b.member_id=m.id)").bind(now,hash(token),member.id,now).run();
+ }
+ const row=await db.prepare("SELECT b.source,r.requested_at AS requestedAt FROM network_sessions s JOIN network_members m ON m.id=s.member_id JOIN network_password_accounts a ON a.member_id=m.id LEFT JOIN soundlab_beta_admissions b ON b.member_id=m.id LEFT JOIN soundlab_beta_requests r ON r.member_id=m.id WHERE s.token_hash=? AND m.id=? AND s.expires_at>? AND s.revoked_at IS NULL AND m.status='ACTIVE' AND a.verified_at>0").bind(hash(token),member.id,now).first();
+ if(!row)return response(401,{error:"Your sign-in expired; sign in again"});
+ return response(200,{status:row.source?'approved':row.requestedAt?'requested':'not_requested',requestedAt:row.requestedAt??null});
+}
 function profileText(value,min,max){
  if(typeof value!=="string")return null;
  const v=value.trim().normalize("NFC");
@@ -68,6 +79,7 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  if(request.method==="GET"&&p==="/api/customer/config")return response(200,{enabled:true,siteKey:env.CUSTOMER_TURNSTILE_SITE_KEY,termsVersion:CUSTOMER_TERMS,communityEmailLink:true,privateArtistProfile:true,publicArtistDirectory:true,communitySignupHandoff:true});
  if(request.method==="GET"&&p==="/api/customer/artist-directory"){try{const raw=u.searchParams.get("page")??"0";if(!/^\d{1,4}$/.test(raw))return response(400,{error:"Invalid directory page"});const q=await db.prepare("SELECT p.name,p.genre,p.bio FROM listening_artists p JOIN network_members m ON m.id=p.member_id JOIN network_password_accounts a ON a.member_id=p.member_id LEFT JOIN listening_profile_holds h ON h.member_id=p.member_id WHERE p.visible=1 AND m.status=\'ACTIVE\' AND a.verified_at>0 AND h.member_id IS NULL ORDER BY p.name COLLATE NOCASE,p.member_id LIMIT 25 OFFSET ?").bind(Number(raw)*24).all();const rows=q.results??[];return response(200,{artists:rows.slice(0,24),more:rows.length>24});}catch{return response(503,{error:"Directory temporarily unavailable"});}}
  const token=sessionFrom(request);
+ if(request.method==="GET"&&p==="/api/customer/soundlab-beta-request"){if(request.headers.get("Sec-Fetch-Site")==="cross-site")return response(403,{error:"Cross-origin request rejected"});try{return await betaRequest(db,token,now)}catch{return response(503,{error:"Beta request unavailable"})}}
  if(request.method==="GET"&&p==="/api/customer/artist-profile"){try{return await artistProfile(db,token,now)}catch{return response(503,{error:"Artist profile unavailable"})}}
  if(request.method==="GET"&&p==="/api/customer/me"){
   if(!token)return response(401,{error:"Sign in required"});
@@ -79,6 +91,7 @@ export async function customerRoute(request,env,{verifyHuman=human,screen=breach
  let x;try{x=await read(request)}catch{return response(400,{error:"Invalid request"})}
  try{
   if(p==="/api/customer/artist-profile")return await artistProfile(db,token,now,x);
+  if(p==="/api/customer/soundlab-beta-request")return await betaRequest(db,token,now,x);
   if(p==="/api/customer/logout"){if(token)await logout(db,token,now);return response(200,{loggedOut:true},cookie("",0));}
   if(p==="/api/customer/confirm-registration"){
    if(token)return response(409,{error:"Already signed in; reopen your account page"});
