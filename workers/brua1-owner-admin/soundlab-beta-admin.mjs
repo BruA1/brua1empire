@@ -18,8 +18,23 @@ export async function soundlabBetaAdmin(request,env,origin,now=Math.floor(Date.n
   if(ready.n!==1)return reply(503,{error:'Beta approvals not initialized.'});
   const capacity=async()=>Number((await first(db,"SELECT COUNT(*) AS n FROM soundlab_beta_admissions WHERE source<>'owner'")).n);
   if(request.method==='GET'){
+   const tables=new Set((await all(db,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('network_sessions','soundlab_beta_activity','soundlab_bug_reports')")).map(x=>x.name));
+   const url=new URL(request.url);
+   if(url.searchParams.get('view')==='bugs'){
+    if(!tables.has('soundlab_bug_reports'))return reply(503,{error:'Bug inbox unavailable.'});
+    const page=Number(url.searchParams.get('page')||'1');if(!Number.isSafeInteger(page)||page<1||page>100000)return reply(400,{error:'Invalid page.'});
+    const total=await first(db,"SELECT COUNT(*) AS n FROM soundlab_bug_reports");
+    const reports=await all(db,"SELECT r.id,r.created_at AS createdAt,m.display_name AS memberName,r.workspace,r.severity,r.doing,r.problem,r.expected,r.version,r.status,r.coo_note AS cooNote FROM soundlab_bug_reports r LEFT JOIN network_members m ON m.id=r.member_id ORDER BY r.created_at DESC,r.id DESC LIMIT 25 OFFSET ?",(page-1)*25);
+    return reply(200,{reports,total:total.n,page,pageSize:25});
+   }
    const rows=await all(db,"SELECT b.member_id AS id,m.display_name AS name,a.email,m.status,b.source,b.approved_at AS approvedAt FROM soundlab_beta_admissions b JOIN network_members m ON m.id=b.member_id LEFT JOIN network_password_accounts a ON a.member_id=m.id ORDER BY CASE b.source WHEN 'owner' THEN 0 ELSE 1 END,b.approved_at,m.display_name LIMIT 26");
    const pending=await all(db,"SELECT r.member_id AS id,m.display_name AS name,a.email,r.requested_at AS requestedAt FROM soundlab_beta_requests r JOIN network_members m ON m.id=r.member_id JOIN network_password_accounts a ON a.member_id=m.id LEFT JOIN soundlab_beta_admissions b ON b.member_id=m.id WHERE b.member_id IS NULL AND m.status='ACTIVE' AND a.verified_at>0 ORDER BY r.requested_at,r.member_id LIMIT 1000");
+   const signins=tables.has('network_sessions')?await all(db,"SELECT b.member_id AS id,MAX(s.expires_at)-43200 AS lastSignInAt FROM soundlab_beta_admissions b JOIN network_sessions s ON s.member_id=b.member_id WHERE b.source<>'owner' AND s.expires_at>=43200 GROUP BY b.member_id"):null;
+   const usage=tables.has('soundlab_beta_activity')?await all(db,"SELECT b.member_id AS id,a.last_opened_at AS lastOpenedAt,a.last_interaction_at AS lastInteractionAt,a.session_started_at AS sessionStartedAt,a.session_active_seconds AS sessionActiveSeconds,a.last_project_saved_at AS lastProjectSavedAt FROM soundlab_beta_admissions b JOIN soundlab_beta_activity a ON a.member_id=b.member_id WHERE b.source<>'owner'"):null;
+   const feedback=tables.has('soundlab_bug_reports')?await all(db,"SELECT b.member_id AS id,COUNT(r.id) AS feedbackCount,MAX(r.created_at) AS lastFeedbackAt FROM soundlab_beta_admissions b LEFT JOIN soundlab_bug_reports r ON r.member_id=b.member_id WHERE b.source<>'owner' GROUP BY b.member_id"):null;
+   const ix=list=>new Map((list||[]).map(x=>[x.id,x]));
+   const sign=ix(signins),activity=ix(usage),bugs=ix(feedback);
+   for(const row of rows){if(row.source==='owner')continue;const s=sign.get(row.id),u=activity.get(row.id),f=bugs.get(row.id);row.engagement={lastSignInAt:s?.lastSignInAt??null,lastOpenedAt:u?.lastOpenedAt||null,lastInteractionAt:u?.lastInteractionAt||null,lastProjectSavedAt:u?.lastProjectSavedAt||null,sessionActiveSeconds:u?.lastInteractionAt?u.sessionActiveSeconds:null,sessionStartedAt:u?.sessionStartedAt||null,feedbackCount:f?.feedbackCount??null,lastFeedbackAt:f?.lastFeedbackAt??null};}
    return reply(200,{members:rows,pending,count:await capacity(),capacity:CAPACITY});
   }
   const length=Number(request.headers.get("Content-Length")||0);if(length>1024)return reply(400,{error:"Invalid submission."});
