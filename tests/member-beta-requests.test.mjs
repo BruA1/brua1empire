@@ -10,7 +10,7 @@ test("owner registry and real signed-in beta request round trip",async()=>{
  const raw=new DatabaseSync(":memory:");
  for(const rel of ["../workers/brua1-music-network/schema.sql","../workers/brua1-music-network/listening-schema.sql","../workers/brua1-owner-admin/soundlab-beta-admissions.sql","../workers/brua1-owner-admin/soundlab-beta-requests.sql"])raw.exec(fs.readFileSync(new URL(rel,import.meta.url),"utf8"));
  const db={prepare(sql){return {bind(...v){const s=raw.prepare(sql);return {first:async()=>s.get(...v),all:async()=>({results:s.all(...v)}),run:async()=>({meta:s.run(...v)})}}}}};
- const now=10000, dev="bdc24bf5-2c1e-42b5-9811-29ff4d3dff54a";
+ const now=10000, dev="bdc24bf5-2c1e-42b5-9811-29ff4d3ff54a";
  const users=["owner",dev,"tester","new","private","held","suspended","unverified","revoked"];
  const tokens=Object.fromEntries(users.map((id,i)=>[id,(i+1).toString(16).repeat(64)]));
  for(const [i,id] of users.entries()){
@@ -46,7 +46,7 @@ test("owner registry and real signed-in beta request round trip",async()=>{
  let reg=await registry(db,url,now);
  assert.equal(reg.stats.activeMembers,7);assert.equal(reg.stats.betaTesters,2);assert.equal(reg.stats.betaRequests,1);
  const row=id=>reg.members.find(m=>m.id===id);
- assert.equal(row("new").communityMembership,"Community Member");assert.equal(row("new").directoryOptIn,1);assert.equal(row("new").directoryListed,1);assert.equal(row("new").betaStatus,"Beta Requested");assert.equal(row("held").directoryListed,0);assert.equal(row("private").directoryListed,0);assert.equal(row("tester").betaStatus,"Beta Tester");assert.equal(row(dev).communityRole,"SoundLab & BRU AI Developer");assert.equal(row("owner").communityRole,"Owner / Admin");
+ assert.equal(row("new").communityMembership,"Community Member");assert.equal(row("new").directoryOptIn,1);assert.equal(row("new").directoryListed,1);assert.equal(row("new").betaStatus,"Beta Requested");assert.equal(row("held").directoryListed,0);assert.equal(row("private").directoryListed,0);assert.equal(row("tester").betaStatus,"Beta Tester");assert.equal(row(dev).communityRole,"Admin");assert.equal(row(dev).betaStatus,"Beta Developer");assert.equal(row("owner").betaStatus,"Owner / Developer");assert.equal(row("owner").communityRole,"Owner / Admin");
  const adminOrigin="https://admin.brua1.com",adminURL=adminOrigin+"/api/soundlab-beta";
  const readAdmin=()=>soundlabBetaAdmin(new Request(adminURL),{NETWORK_DB:db},adminOrigin,now);
  let list=await readAdmin();assert.equal(list.status,200);assert.deepEqual(list.data.pending.map(x=>x.id),["new"]);
