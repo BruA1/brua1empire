@@ -493,7 +493,7 @@ test('COO health intake is a distinct authenticated status-only path; owner sees
  const {systemHealth}=await import('../workers/brua1-owner-admin/system-health.mjs');
  assert.equal((await systemHealth(req('/api/system-health'),env,now+901)).data.cooEngine.state,'stale_snapshot');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_commands').get().n,0);
- const html=await (await route(req(),env,opts)).text();assert.match(html,/COO Engine — cloud and legacy status/);assert.match(html,/coo-health-status/);
+ const html=await (await route(req(),env,opts)).text();assert.doesNotMatch(html,/COO Engine — cloud and legacy status|COO Engine — approved cloud assignments|coo-health-status|id="coo-dispatch"|loadCooDispatch/);assert.match(html,/Recent commands/);assert.match(html,/Approval Center/);
 });
 
 test('COO dispatch pilot exact approval, separate machine identity and monotonic receipts',async t=>{
@@ -545,7 +545,7 @@ test('COO dispatch pilot exact approval, separate machine identity and monotonic
  assert.throws(()=>db.prepare("UPDATE os_coo_dispatch SET topic='changed' WHERE id=?").run(id));
 });
 
-test('authenticated owner sees cloud queue and nine receipt-backed department statuses, not stale local uptime',async t=>{
+test('authenticated owner API retains cloud queue and nine receipt-backed statuses; obsolete panels removed',async t=>{
  const {db,env}=consolidatedFixture(t);
  db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-schema.sql',import.meta.url),'utf8'));
  db.exec(await readFile(new URL('../workers/brua1-owner-admin/coo-dispatch-nine-dept-migration.sql',import.meta.url),'utf8'));
@@ -580,5 +580,5 @@ test('authenticated owner sees cloud queue and nine receipt-backed department st
  ({cooEngine:h}=await (await route(req('/api/system-health'),env,opts)).json());
  assert.equal(h.state,'cloud_paused');assert.equal(h.completedDepartments,2);
  const html=await (await route(req(),env,opts)).text();
- assert.match(html,/Cloud queue enabled/);assert.match(html,/not a live worker heartbeat/);assert.doesNotMatch(html,/awaiting local import/);
+ assert.doesNotMatch(html,/Cloud queue enabled|not a live worker heartbeat|awaiting local import|id="coo-dispatch"/);assert.match(html,/Recent commands/);assert.match(html,/Approval Center/);
 });
