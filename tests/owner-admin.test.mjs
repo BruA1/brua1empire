@@ -606,3 +606,14 @@ test('expense renewal groups have a separate date subtotal, individual prices an
  assert.equal(rows.find(r=>r.children[0]?.textContent==='Gamma').children[2].textContent,'$30.00');
  assert.equal(rows.filter(r=>r.className!=='expense-date-group').length,4);
 });
+
+test('GA4 traffic breakdown exposes only validated aggregate labels, data and dates',async()=>{
+ const {projectProviderReport}=await import('../workers/brua1-owner-admin/provider-analytics.mjs');
+ const now=Date.parse('2026-12-31T21:00:00Z')/1000,entry=(label,sessions,screen_page_views)=>({label,sessions,screen_page_views});
+ const b={period_start:'2026-12-01',period_end:'2026-12-30',observed_at:now,channels:[entry('Organic Search',3,4),entry('Direct',9,12)],devices:[entry('mobile',8,10),entry('desktop',4,6)]};
+ const row={source:'google_analytics',observed_at:now,period_start:'2026-12-24',period_end:'2026-12-30',payload:JSON.stringify({sessions:12,traffic_breakdowns:b})};
+ const good=projectProviderReport(row,now);assert.equal(good.trafficBreakdowns.channels[0].label,'Direct');assert.equal(good.trafficBreakdowns.devices[0].sessions,8);assert.equal(good.trafficBreakdowns.periodStart,'2026-12-01');
+ for(const changed of [{...b,observed_at:now+100},{...b,channels:[entry('private@example.invalid',2,3)]},{...b,devices:[entry('mobile',-1,2)]},{...b,channels:[entry('Direct',2,3),entry('Direct',4,5)]},{...b,channels:[{...entry('Direct',2,3),extra:'hidden'}]}]){
+  const p=projectProviderReport({...row,payload:JSON.stringify({sessions:12,traffic_breakdowns:changed})},now);assert.equal(p.metrics.sessions,12);assert.equal(p.trafficBreakdowns,undefined);
+ }
+});
