@@ -29,7 +29,7 @@ function analyticsGraph(series,color,title){
  const max=Math.max(1,...observations),base=126;
  svg.append(node('line',{x1:8,y1:base,x2:328,y2:base,stroke:'#596373'}));
  series.values.forEach((v,i)=>{const x=14+i*45,center=x+14; if(v===null){svg.append(node('text',{x:center,y:115,fill:'#a6adb9','font-size':15,'text-anchor':'middle'},'—'))}else{const h=v/max*98;const rect=node('rect',{x,y:base-Math.max(h,2),width:28,height:Math.max(h,2),rx:3,fill:color});rect.append(node('title',{},series.days[i]+': '+analyticsValue(v)));svg.append(rect);svg.append(node('text',{x:center,y:Math.max(14,base-Math.max(h,2)-5),fill:'#f4f4f5','font-size':10,'text-anchor':'middle'},analyticsValue(v)))}svg.append(node('text',{x:center,y:144,fill:'#a6adb9','font-size':10,'text-anchor':'middle'},series.days[i].slice(5)))});
- wrap.append(svg,analyticsNode('p',observations.length+' of 7 days reported · — = unavailable'));
+ wrap.append(svg,analyticsNode('p',observations.length+' of 7 days reported · — = unavailable'));const last=series.values.findLastIndex(v=>v!==null);if(last>=0&&last<series.values.length-1)wrap.append(analyticsNode('p','Latest reported day: '+series.days[last]+'. Newer days have not been reported yet.'));
  const details=analyticsNode('details'),summary=analyticsNode('summary','View daily numbers'),table=analyticsNode('table'),head=analyticsNode('tr');head.append(analyticsNode('th','Date'),analyticsNode('th',title));table.append(head);
  series.values.forEach((v,i)=>{const tr=analyticsNode('tr');tr.append(analyticsNode('td',series.days[i]),analyticsNode('td',v===null?'Unavailable':analyticsValue(v)));table.append(tr)});details.append(summary,table);wrap.append(details);return wrap
 }
@@ -37,10 +37,11 @@ const metricText={active_users:'Active users',sessions:'Sessions',screen_page_vi
 function renderProviderReport(card,p,r){
  if(!r||!r.metrics){card.append(analyticsNode('p','No verified report connected','status-label'),analyticsNode('p',p.key==='google_analytics'?'Website traffic and Google Realtime are separate reports.':'No numbers published here until an authorized provider report is available.'));return;}
  card.append(analyticsNode('p',r.state==='stale_snapshot'?'Older report · not current':'Latest verified report','status-label'));
- card.append(analyticsNode('p',r.periodStart+' to '+r.periodEnd+' · checked '+date(r.observedAt)+' CT. Not live.'));
+ card.append(analyticsNode('p',(p.key==='google_analytics'?'Last seven completed days: ':'')+r.periodStart+' to '+r.periodEnd+' · checked '+date(r.observedAt)+' CT. Provider report.'));
  const list=analyticsNode('div',undefined,'analytics-metrics');
  for(const [key,value] of Object.entries(r.metrics)){if(!Object.hasOwn(metricText,key)||typeof value!=='number'||!Number.isFinite(value))continue;const label=metricText[key];const item=analyticsNode('div',undefined,'analytics-metric');item.append(analyticsNode('span',label),analyticsNode('strong',key.endsWith('_usd')?value.toLocaleString('en-US',{style:'currency',currency:'USD'}):analyticsValue(value)));list.append(item);}
  card.append(list);
+ if(p.key==='google_analytics'&&r.monthToDate?.metrics){const m=r.monthToDate;card.append(analyticsNode('h4','Month to date'),analyticsNode('p',m.periodStart+' to '+m.periodEnd+' · checked '+date(m.observedAt)+' CT.'));const monthList=analyticsNode('div',undefined,'analytics-metrics');for(const [key,value] of Object.entries(m.metrics)){if(!['active_users','sessions','screen_page_views'].includes(key)||typeof value!=='number'||!Number.isFinite(value))continue;const item=analyticsNode('div',undefined,'analytics-metric');item.append(analyticsNode('span',metricText[key]),analyticsNode('strong',analyticsValue(value)));monthList.append(item)}card.append(monthList);}
 }
 function renderPlatformAnalytics(snapshots,providerReports){
  const container=el('analytics-cards'),notice=el('analytics-notice');container.replaceChildren();
