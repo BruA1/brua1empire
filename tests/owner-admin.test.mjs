@@ -493,7 +493,7 @@ test('COO health intake is a distinct authenticated status-only path; owner sees
  const {systemHealth}=await import('../workers/brua1-owner-admin/system-health.mjs');
  assert.equal((await systemHealth(req('/api/system-health'),env,now+901)).data.cooEngine.state,'stale_snapshot');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_commands').get().n,0);
- const html=await (await route(req(),env,opts)).text();assert.match(html,/COO Engine — cloud and legacy status/);assert.match(html,/coo-health-status/);
+ const html=await (await route(req(),env,opts)).text();assert.doesNotMatch(html,/COO Engine — cloud and legacy status|COO Engine — approved cloud assignments|coo-health-status|id="coo-dispatch"|loadCooDispatch/);assert.match(html,/Recent commands/);assert.match(html,/Approval Center/);
 });
 
 test('COO dispatch pilot exact approval, separate machine identity and monotonic receipts',async t=>{
