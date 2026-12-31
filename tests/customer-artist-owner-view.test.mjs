@@ -120,3 +120,44 @@ test("request draft handles invalid account email safely and offers manual fallb
 test("approved beta can open even if private project storage is temporarily unavailable",async()=>{const {get}=await open(null,{accessStatus:200,projectStatus:503});assert.equal(get("soundlab-beta-request").hidden,true);assert.equal(get("soundlab-beta-check").hidden,true);assert.equal(get("soundlab-projects").hidden,false);assert.match(get("soundlab-profile-status").textContent,/beta access is approved/);});
 test("temporary access-check failures never imply an invitation is missing",async()=>{for(const status of [0,404,429,503]){const {get,calls}=await open(null,{accessStatus:status});assert.equal(get("soundlab-beta-request").hidden,true);assert.equal(get("soundlab-projects").hidden,true);assert.equal(get("soundlab-beta-check").hidden,false);assert.match(get("soundlab-beta-check-status").textContent,/could not be checked/);assert.equal(calls.some(x=>x.key==="projects"),false);}});
 test("expired access offers sign-in rather than a new invitation",async()=>{const {get}=await open(null,{accessStatus:401});assert.equal(get("soundlab-beta-request").hidden,true);assert.equal(get("soundlab-beta-check").hidden,false);assert.match(get("soundlab-beta-check-status").textContent,/sign in again/);});
+
+async function openSignup({step="",failure=0,signed=false,alreadySignedIn=false,handoff=true}={}){
+ const elements=new Map(),calls=[],urls=[],events={};let loggedIn=alreadySignedIn,rendered=0,removed=0,reset=0;
+ const get=id=>{if(!elements.has(id))elements.set(id,{id,hidden:new RegExp('id="'+id+'"[^>]*\\bhidden\\b').test(html),value:"",checked:false,events:{},attrs:{},dataset:{},children:[],addEventListener(k,fn){this.events[k]=fn},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]||null},append(...nodes){this.children.push(...nodes)},replaceChildren(){this.children=[]},reportValidity(){return true},focus(){this.focused=true},reset(){reset++;for(const name of ["email","display-name","password","confirm-password","email-code","legacy-key"])get(name).value="";get("terms").checked=false}});return elements.get(id);};
+ const location={pathname:"/customer-account",hash:signed?"#confirm="+"a".repeat(64):"",search:"?view=community"+(step?"&step="+step:""),origin:"https://brua1.com",replace:u=>urls.push(u)};
+ const history={replaceState(a,b,u){urls.push(u)}};
+ const document={getElementById:get,querySelectorAll:()=>[],body:{dataset:{}},visibilityState:"visible",head:{append(s){s.onload?.()}},createElement:()=>({}),createTextNode:text=>({textContent:text}),addEventListener(k,f){events[k]=f},removeEventListener(){}};
+ const window={turnstile:{render(_,opts){rendered++;opts.callback("fixture-human-token");return 4},reset(){},remove(){removed++}}};
+ const response=(status,body)=>Promise.resolve({ok:status>=200&&status<300,status,json:()=>Promise.resolve(body)});
+ const fetch=(url,opts)=>{const key=url.split("/").pop();calls.push({key,body:opts?.body?JSON.parse(opts.body):null});
+ if(key==="config")return response(200,{enabled:true,communityEmailLink:true,communitySignupHandoff:handoff,privateArtistProfile:false,siteKey:"fixture",termsVersion:"fixture-terms"});
+ if(key==="me")return loggedIn?response(200,{customer:{displayName:"Test",email:"fixture@example.invalid"}}):response(401,{error:"Sign in"});
+ if(key==="start-registration"||key==="email-code")return response(failure||200,failure?{error:"Fixture signup rejected"}:{message:"If eligible, a verification email will arrive."});
+ if(key==="confirm-registration"){loggedIn=true;return response(201,{ok:true})}
+ if(url==="/soundlab/")return response(403,{error:"Not invited"});
+ return response(404,{error:"Unknown fixture route"});
+ };
+ new Function("document","location","fetch","window","history",js)(document,location,fetch,window,history);
+ await new Promise(resolve=>setImmediate(resolve));
+ const fill=()=>{get("email").value="fixture@example.invalid";get("display-name").value="Test Artist";get("password").value="Long synthetic test password";get("confirm-password").value=get("password").value;get("terms").checked=true;};
+ return {get,calls,urls,fill,submit:async()=>{await get("account-form").events.submit({preventDefault(){}});await new Promise(resolve=>setImmediate(resolve));},stats:()=>({rendered,removed,reset})};
+}
+test("community signup success replaces the form with a dedicated check-email screen",async()=>{
+ const t=await openSignup();assert.equal(t.get("entry").hidden,false);assert.equal(t.get("signup-confirmation").hidden,true);
+ t.fill();await t.submit();assert.deepEqual(t.calls.map(c=>c.key),["config","me","start-registration"]);
+ assert.equal(t.get("entry").hidden,true);assert.equal(t.get("member-benefits").hidden,true);
+ assert.equal(t.get("signup-confirmation").hidden,false);assert.equal(t.get("signup-confirmation-title").focused,true);
+ assert.deepEqual(t.urls,["/customer-account?view=community&step=check-email"]);assert.equal(t.get("password").value,"");assert.equal(t.get("email").value,"");assert.equal(t.stats().removed,1);
+ assert.match(html,/Check your email/);assert.match(html,/spam or junk/);assert.match(html,/same browser and on the same device/);assert.match(html,/step=signin/);assert.match(html,/within 15 minutes/);
+});
+test("failed signup stays on the form with the actual error",async()=>{
+ const t=await openSignup({failure:400});t.fill();await t.submit();assert.equal(t.get("entry").hidden,false);assert.equal(t.get("signup-confirmation").hidden,true);assert.match(t.get("status").textContent,/Fixture signup rejected/);assert.deepEqual(t.urls,[]);
+});
+test("refresh of check-email page does not submit another registration or render human challenge",async()=>{
+ const t=await openSignup({step:"check-email"});assert.deepEqual(t.calls.map(c=>c.key),["config","me"]);assert.equal(t.stats().rendered,0);assert.equal(t.get("signup-confirmation").hidden,false);assert.equal(t.get("entry").hidden,true);
+});
+test("verified member and confirmation-link arrival bypass the pending page; sign-in link opens login",async()=>{
+ const signed=await openSignup({signed:true});assert.deepEqual(signed.calls.map(c=>c.key),["config","me","confirm-registration","me",""]);assert.equal(signed.get("dashboard").hidden,false);assert.equal(signed.get("signup-confirmation").hidden,true);assert.match(signed.urls[0],/step=confirm/);
+ const existing=await openSignup({step:"check-email",alreadySignedIn:true});assert.equal(existing.get("dashboard").hidden,false);assert.equal(existing.get("signup-confirmation").hidden,true);
+ const signin=await openSignup({step:"signin"});assert.equal(signin.get("form-title").textContent,"Sign in");assert.equal(signin.get("entry").hidden,false);assert.equal(signin.get("signup-confirmation").hidden,true);
+});
