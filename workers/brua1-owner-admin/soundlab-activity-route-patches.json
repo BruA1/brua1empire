@@ -1,0 +1,38 @@
+[
+  [
+    "import {bugReportRoute} from './bug-route.mjs';",
+    "import {bugReportRoute} from './bug-route.mjs';\nimport {betaActivityRoute,recordBetaSave} from './beta-activity.mjs';\nconst BETA_ACTIVITY_CLIENT=\"(()=>{'use strict';if(window.__bruBetaActivity)return;window.__bruBetaActivity=true;\\nlet interacted=false,visitSent=false,disabled=false,inFlight=false;\\nconst send=async kind=>{if(disabled||inFlight||document.visibilityState!=='visible')return;inFlight=true;try{const r=await fetch('/soundlab/api/beta-activity',{method:'POST',headers:{'X-BruA1-Beta-Activity':kind},credentials:'same-origin',cache:'no-store',redirect:'error'});if(r.status===401||r.status===403)disabled=true;if(r.ok&&kind==='visit')visitSent=true;}catch{}finally{inFlight=false;}};\\nconst onActivity=e=>{if(e.isTrusted&&document.visibilityState==='visible')interacted=true;};\\nfor(const type of ['pointerdown','keydown','input','change','touchstart'])document.addEventListener(type,onActivity,{passive:true,capture:true});\\nconst tick=()=>{if(document.visibilityState!=='visible'){interacted=false;return;}if(!visitSent){void send('visit');return;}if(interacted){interacted=false;void send('active');}};\\ndocument.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')interacted=false;else if(!visitSent)void send('visit');});\\nvoid send('visit');setInterval(tick,30000);\\n})();\";\nconst BETA_ACTIVITY_NOTICE=\"<p class=\\\"muted\\\" id=\\\"betaActivityNotice\\\" role=\\\"note\\\">Beta participation: signed-in studio visits and interaction intervals are recorded for the owner to improve testing. No audio, project names, or input contents are captured. Idle or hidden tabs do not count toward estimated active time.</p><script src=\\\"/soundlab/beta-activity.js\\\"></script>\";\nconst withActivityNotice=html=>html.includes('</body>')?html.replace('</body>',BETA_ACTIVITY_NOTICE+'</body>'):html;"
+  ],
+  [
+    "const bugAPI=u.pathname==='/soundlab/api/bug-reports';",
+    "const bugAPI=u.pathname==='/soundlab/api/bug-reports';\n const activityAPI=u.pathname==='/soundlab/api/beta-activity';\n const activityClient=u.pathname==='/soundlab/beta-activity.js';"
+  ],
+  [
+    "if(!projectAPI&&!bugAPI&&!['GET','HEAD'].includes(request.method))",
+    "if(!projectAPI&&!bugAPI&&!activityAPI&&!['GET','HEAD'].includes(request.method))"
+  ],
+  [
+    "if(!projectAPI&&!bugAPI&&!recorded&&",
+    "if(!projectAPI&&!bugAPI&&!activityAPI&&!activityClient&&!recorded&&"
+  ],
+  [
+    "if(bugAPI)return bugReportRoute(request,env,row.id,now);",
+    "if(bugAPI)return bugReportRoute(request,env,row.id,now);\n  if(activityAPI){if(row.id===String(env.SOUNDLAB_OWNER_MEMBER_ID||'').trim())return new Response(null,{status:204,headers:SECURITY});return betaActivityRoute(request,env.NETWORK_DB,row.id,now);}\n  if(activityClient)return new Response(head?null:BETA_ACTIVITY_CLIENT,{status:200,headers:{...SECURITY,'Content-Type':'application/javascript; charset=utf-8'}});"
+  ],
+  [
+    "head?null:TRIM_ASSETS[key]",
+    "head?null:file==='index.html'?withActivityNotice(TRIM_ASSETS[key]):TRIM_ASSETS[key]"
+  ],
+  [
+    "head?null:TRIM_ASSETS[file]",
+    "head?null:file==='index.html'?withActivityNotice(TRIM_ASSETS[file]):TRIM_ASSETS[file]"
+  ],
+  [
+    "head?null:res.body",
+    "head?null:landing?withActivityNotice(await res.text()):res.body"
+  ],
+  [
+    "if(projectAPI)return projectRoute(request,env,row.id);",
+    "if(projectAPI){const result=await projectRoute(request,env,row.id);if(result.ok&&row.id!==String(env.SOUNDLAB_OWNER_MEMBER_ID||'').trim()&&((request.method==='PUT'&&/^\\/soundlab\\/api\\/projects\\/[1-5]$/.test(u.pathname))||(request.method==='POST'&&/^\\/soundlab\\/api\\/projects\\/[1-5]\\/upload\\/finish$/.test(u.pathname))))await recordBetaSave(env.NETWORK_DB,row.id,now);return result;}"
+  ]
+]
