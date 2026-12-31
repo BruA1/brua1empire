@@ -39,9 +39,9 @@ test("community summary reports a true zero only when a source is available",asy
 });
 test("owner dashboard keeps provider snapshot design and serves valid browser JavaScript",()=>{
  const h=dashboard("audit-nonce");
- assert.match(h,/<option value="bruno">Bruno/);assert.match(h,/<option value="worker_boss">Worker Boss/);
+ assert.doesNotMatch(h,/<option value="(?:bruno|worker_boss)">|id="command-form"|Recent commands/);
  assert.doesNotMatch(h,/<option value="(?:boss|website_admin)">/);
- assert.match(h,/Saved only/);assert.match(h,/Live at refresh/);assert.match(h,/Stale reporting snapshot/);
+ assert.doesNotMatch(h,/Saved only/);assert.match(h,/Live at refresh/);assert.match(h,/Stale reporting snapshot/);
  for(const m of h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))new Script(m[1]);
 });
 

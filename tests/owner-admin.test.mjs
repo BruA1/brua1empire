@@ -132,7 +132,6 @@ test('dashboard approval queue moves confirmed decisions to history and keeps un
  const {dashboard}=await import('../workers/brua1-owner-admin/dashboard.mjs');
  const nodes=new Map();const make=()=>({value:'',textContent:'',disabled:false,children:[],append(...items){for(const x of items){if(x.parent)x.parent.children=x.parent.children.filter(y=>y!==x);x.parent=this;this.children.push(x)}},replaceChildren(){this.children=[]},addEventListener(){}});
  const get=id=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id)};
- get('command-filter').value='all';
  let rows=[{id:'pending',revision:'v2',title:'Pending decision',scope:'Read only',decision:null},{id:'done',revision:'v1',title:'Completed decision',scope:'Read only',decision:'approved',decidedAt:1700000000}];
  let fail=false;
  const fetch=async(path,opts={})=>{
@@ -147,7 +146,7 @@ test('dashboard approval queue moves confirmed decisions to history and keeps un
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(get('approval-list').children.length,1);assert.equal(get('approval-history').children.length,1);
  assert.match(get('approval-notice').textContent,/1 outstanding executive decision/);
- assert.ok(get('health-verified').children.includes(get('health-commands')));assert.ok(get('health-unresolved').children.includes(get('health-members')));
+ assert.ok(get('health-unresolved').children.includes(get('health-members')));assert.ok(!nodes.has('command-form'));assert.ok(!nodes.has('command-search'));
  await get('approval-list').children[0].children.at(-1).children[0].onclick();
  assert.equal(get('approval-list').children.length,0);assert.equal(get('approval-history').children.length,2);assert.equal(get('approval-notice').textContent,'All caught up — No outstanding executive decisions');
  rows=Array.from({length:100},(_,i)=>({id:'fixture'+i,revision:'v1',decision:'approved'}));await get('approval-refresh').onclick();assert.match(get('approval-notice').textContent,/older requests may exist/);
@@ -403,7 +402,7 @@ test('direct command is owner-only, distinct, audited, idempotent and backward c
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_command_events').get().n,2);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_agent_runs').get().n,0);
  assert.equal(db.prepare('SELECT direct_command FROM os_commands WHERE id=?').get(created.id).direct_command,1);
- assert.match(await (await route(req(),env,opts)).text(),/<option value="direct_command">Direct command<\/option>/);
+ assert.doesNotMatch(await (await route(req(),env,opts)).text(),/id="command-form"|<option value="direct_command">/);
 });
 test('direct command stays queued while read-only runner processes ordinary commands',async t=>{
  const {db,env}=consolidatedFixture(t);db.exec(directSchema);
@@ -447,7 +446,7 @@ test('compact connection overview keeps authorization and readiness separate and
  const integration=html.match(/<section class="panel" id="integrations"[\s\S]*?<\/section>/)[0];
  assert.equal((integration.match(/class="integration-row"/g)||[]).length,4);
  for(const id of ['integration-approval-central-brain','integration-approval-paypal','integration-approval-metricool','integration-approval-agent-execution','brain-connection-status','paypal-connection-status','metricool-connection-status','runner-connection-status'])assert.equal((integration.match(new RegExp('id="'+id+'"','g'))||[]).length,1);
- for(const href of ['#executive-briefing','#commerce','#analytics','#command-title'])assert.ok(integration.includes('href="'+href+'"'));
+ for(const href of ['#executive-briefing','#commerce','#analytics'])assert.ok(integration.includes('href="'+href+'"'));
  assert.ok(!integration.includes('id="metricool-report"'));assert.ok(!integration.includes('id="paypal-report"'));
  assert.match(html,/<article class="department" id="commerce">[\s\S]*?id="paypal-report"[\s\S]*?<\/article>/);
  assert.match(html,/<article class="department" id="content">[\s\S]*?id="metricool-report"[\s\S]*?<\/article>/);
@@ -493,7 +492,7 @@ test('COO health intake is a distinct authenticated status-only path; owner sees
  const {systemHealth}=await import('../workers/brua1-owner-admin/system-health.mjs');
  assert.equal((await systemHealth(req('/api/system-health'),env,now+901)).data.cooEngine.state,'stale_snapshot');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM os_commands').get().n,0);
- const html=await (await route(req(),env,opts)).text();assert.doesNotMatch(html,/COO Engine — cloud and legacy status|COO Engine — approved cloud assignments|coo-health-status|id="coo-dispatch"|loadCooDispatch/);assert.match(html,/Recent commands/);assert.match(html,/Approval Center/);
+ const html=await (await route(req(),env,opts)).text();assert.doesNotMatch(html,/COO Engine — cloud and legacy status|COO Engine — approved cloud assignments|coo-health-status|id="coo-dispatch"|loadCooDispatch/);assert.doesNotMatch(html,/Executive AI Command Center|Recent commands|id="command-form"|loadCommands/);assert.match(html,/Approval Center/);
 });
 
 test('COO dispatch pilot exact approval, separate machine identity and monotonic receipts',async t=>{
@@ -580,5 +579,5 @@ test('authenticated owner API retains cloud queue and nine receipt-backed status
  ({cooEngine:h}=await (await route(req('/api/system-health'),env,opts)).json());
  assert.equal(h.state,'cloud_paused');assert.equal(h.completedDepartments,2);
  const html=await (await route(req(),env,opts)).text();
- assert.doesNotMatch(html,/Cloud queue enabled|not a live worker heartbeat|awaiting local import|id="coo-dispatch"/);assert.match(html,/Recent commands/);assert.match(html,/Approval Center/);
+ assert.doesNotMatch(html,/Cloud queue enabled|not a live worker heartbeat|awaiting local import|id="coo-dispatch"/);assert.doesNotMatch(html,/Executive AI Command Center|Recent commands|id="command-form"|loadCommands/);assert.match(html,/Approval Center/);
 });
