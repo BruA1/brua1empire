@@ -1,6 +1,70 @@
 'use strict';
 (()=>{if(location.pathname.startsWith('/soundlab'))return;
 let knowledge=[];
+// Deterministic, source-labelled music theory exercises; not generated inference.
+const exactCommunityTheory=(()=>{
+const letters=['C','D','E','F','G','A','B'];
+const natural=[0,2,4,5,7,9,11];
+const mod=(n,m=12)=>((n%m)+m)%m;
+const rootNote=s=>{
+ const m=String(s??'').trim().replaceAll('♯','#').replaceAll('♭','b').match(/^([A-Ga-g])([#b]{0,2})$/);
+ if(!m||m[2].includes('#')&&m[2].includes('b'))throw Error('Use a spelled note A–G with up to two sharps or flats.');
+ const li=letters.indexOf(m[1].toUpperCase());const acc=m[2].split('').reduce((n,c)=>n+(c==='#'?1:-1),0);
+ return {li,pc:mod(natural[li]+acc),name:letters[li]+m[2]};
+};
+function spell(root,semitones,degree){
+ const li=mod(root.li+degree-1,7),pc=mod(root.pc+semitones);
+ let diff=mod(pc-natural[li]+6)-6;
+ if(diff>2||diff< -2)throw Error('This spelling exceeds supported double accidentals.');
+ return letters[li]+(diff>0?'#'.repeat(diff):'b'.repeat(-diff));
+}
+const chordFormulas=Object.freeze({
+ major:{steps:[0,4,7],degrees:[1,3,5],label:'major triad'},
+ minor:{steps:[0,3,7],degrees:[1,3,5],label:'minor triad'},
+ diminished:{steps:[0,3,6],degrees:[1,3,5],label:'diminished triad'},
+ augmented:{steps:[0,4,8],degrees:[1,3,5],label:'augmented triad'},
+ sus2:{steps:[0,2,7],degrees:[1,2,5],label:'suspended second chord'},
+ sus4:{steps:[0,5,7],degrees:[1,4,5],label:'suspended fourth chord'},
+ major7:{steps:[0,4,7,11],degrees:[1,3,5,7],label:'major seventh chord'},
+ dominant7:{steps:[0,4,7,10],degrees:[1,3,5,7],label:'dominant seventh chord'},
+ minor7:{steps:[0,3,7,10],degrees:[1,3,5,7],label:'minor seventh chord'},
+ halfdiminished7:{steps:[0,3,6,10],degrees:[1,3,5,7],label:'half-diminished seventh chord'},
+ diminished7:{steps:[0,3,6,9],degrees:[1,3,5,7],label:'fully diminished seventh chord'},
+ minorMajor7:{steps:[0,3,7,11],degrees:[1,3,5,7],label:'minor-major seventh chord'}
+});
+const scaleFormulas=Object.freeze({
+ ionian:[0,2,4,5,7,9,11,12],dorian:[0,2,3,5,7,9,10,12],phrygian:[0,1,3,5,7,8,10,12],
+ lydian:[0,2,4,6,7,9,11,12],mixolydian:[0,2,4,5,7,9,10,12],aeolian:[0,2,3,5,7,8,10,12],
+ locrian:[0,1,3,5,6,8,10,12],harmonicMinor:[0,2,3,5,7,8,11,12],melodicMinorAscending:[0,2,3,5,7,9,11,12]
+});
+function spellChord(root,quality){
+ const r=rootNote(root),f=chordFormulas[quality];if(!f)throw Error('Unsupported chord quality');
+ return {root:r.name,quality,formula:[...f.steps],notes:f.steps.map((n,i)=>spell(r,n,f.degrees[i]))};
+}
+function spellScale(root,mode){
+ const r=rootNote(root),f=scaleFormulas[mode];if(!f)throw Error('Unsupported scale or mode');
+ return {root:r.name,mode,formula:[...f],notes:f.map((n,i)=>spell(r,n,i+1)),intervals:f.slice(1).map((s,i)=>s-f[i])};
+}
+
+const chordAliases={'major':'major','minor':'minor','diminished':'diminished','augmented':'augmented','sus2':'sus2','sus4':'sus4','major seventh':'major7','major 7':'major7','minor seventh':'minor7','minor 7':'minor7','dominant seventh':'dominant7','dominant 7':'dominant7','half diminished seventh':'halfdiminished7','half-diminished seventh':'halfdiminished7','fully diminished seventh':'diminished7','diminished seventh':'diminished7','minor-major seventh':'minorMajor7'};
+const scaleAliases={'major':'ionian','minor':'aeolian','natural minor':'aeolian','ionian':'ionian','dorian':'dorian','phrygian':'phrygian','lydian':'lydian','mixolydian':'mixolydian','aeolian':'aeolian','locrian':'locrian','harmonic minor':'harmonicMinor','ascending melodic minor':'melodicMinorAscending','melodic minor ascending':'melodicMinorAscending'};
+function exactTheoryCalculation(question){
+ const q=String(question).normalize('NFKC').trim().replace(/\b([A-G])(?:-|\s+)(flat|sharp)\b/g,(_,n,a)=>n+(a==='flat'?'b':'#'));
+ // Restrict to explicit notes/spell requests and a single named chord or scale.
+ // Never convert a general conceptual or comparison question into a calculator.
+ if(!/\b(?:spell|spelling|note spelling|notes|what pitches|pitch classes)\b/i.test(q)||/\b(?:versus|compare|difference|why|and|or)\b/i.test(q))return null;
+ const m=q.match(/\b([A-Ga-g][#♯b♭]{0,2})\s+(half[- ]diminished seventh|fully diminished seventh|minor-major seventh|dominant seventh|major seventh|minor seventh|diminished seventh|dominant 7|major 7|minor 7|ascending melodic minor|melodic minor ascending|harmonic minor|natural minor|mixolydian|phrygian|dorian|lydian|aeolian|ionian|locrian|diminished|augmented|major|minor|sus2|sus4)\s+(chord|triad|scale|mode)\b/i);
+ if(!m)return null;
+ const [,root,quality,kind]=m, type=kind.toLowerCase(), isScale=type==='scale'||type==='mode', key=(isScale?scaleAliases:chordAliases)[quality.toLowerCase()];
+ if(!key)return null;
+ try{
+  const answer=isScale?spellScale(root,key):spellChord(root,key),url='https://viva.pressbooks.pub/openmusictheory/part/fundamentals/';
+  return {kind:'theory-calculator',route:{scope:'theory'},text:'BRU theory calculator · deterministic interval and note spelling, not model-generated.\n\n'+answer.root+' '+quality+' '+type+': '+answer.notes.join(' – ')+'. Semitone offsets: '+answer.formula.join(', ')+'.\nReference: '+url,sources:[{id:'theory-calculator-v20',url}],calculation:answer};
+ }catch{return {kind:'insufficient',route:{scope:'theory'},text:'This spelling requires accidentals beyond the calculator’s supported range. Please use a conventional key spelling.',sources:[]}}
+}
+
+return exactTheoryCalculation;
+})();
 
 // Source-based BRU Atlas v18; standalone branch is not merged. Data is fetched from the protected same-origin knowledge endpoint.
 let verifiedAtlas=null;
@@ -181,13 +245,99 @@ function answerCheck(question,sources,answer=null) {
 
 const STORAGE='brua1-bru-chat-v1';let member=null,launcher=null,panel=null,log=null,input=null,send=null,stop=null,model=null,modelReady=false,job=null,loadTimer=0,authVersion=0,lastAuth=0,history=[],openState=false;
 const el=id=>document.getElementById(id);
+let devScope=null,devLoad=null,devWorker=null,devJob=null,devReady=false;
+function stopDeveloperReference(reason='Local reference lookup stopped.'){
+ const p=devJob;devJob=null;if(p){clearTimeout(p.timer);p.reject(Error(reason))}devWorker?.terminate();devWorker=null;devReady=false;
+}
+function clearDeveloperReference(){stopDeveloperReference();devScope=null;devLoad=null;delete globalThis.BruVerifiedReference;el('bruCommunityDevOptions')?.remove();}
+async function developerReference(expected){
+ if(!expected||member!==expected)return null;
+ if(devScope?.member===expected&&Date.now()-devScope.checked<30000)return devScope.allowed?globalThis.BruVerifiedReference||null:null;
+ if(devLoad)return devLoad;
+ const ticket=authVersion;
+ const task=(async()=>{
+  try{
+   const auth=await fetch('/soundlab/bru-verified-reference.js?v=001',{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'error'});
+   if(member!==expected||authVersion!==ticket)return null;
+   if(!auth.ok){clearDeveloperReference();devScope={member:expected,checked:Date.now(),allowed:false};return null;}
+   if(!globalThis.BruVerifiedReference){
+    await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/soundlab/bru-verified-reference.js?v=001';script.onload=()=>{script.remove();resolve()};script.onerror=()=>{script.remove();reject(Error('Private reference not available.'))};document.head.append(script);});
+   }
+   if(member!==expected||authVersion!==ticket){delete globalThis.BruVerifiedReference;return null;}
+   if(!globalThis.BruVerifiedReference?.lookup)return null;
+   devScope={member:expected,checked:Date.now(),allowed:true};
+   if(!el('bruCommunityDevOptions')){
+    const wrap=document.createElement('div');wrap.id='bruCommunityDevOptions';
+    const label=document.createElement('label');label.className='bru-community-checkbox';
+    const opt=document.createElement('input');opt.type='checkbox';opt.id='bruCommunityDevSemantic';
+    label.append(opt,document.createTextNode(' Developer preview · use lightweight local AI for reference questions'));
+    const note=document.createElement('small');note.textContent='Exact source answers are instant. Optional semantic ranking downloads model files; no question or audio is sent to a remote model.';
+    wrap.append(label,note);el('bruCommunityModelStatus').parentNode.append(wrap);
+   }
+   return globalThis.BruVerifiedReference;
+  }catch{return null}
+ })();devLoad=task;try{return await task}finally{if(devLoad===task)devLoad=null}
+}
+function developerSemantic(question,expected,onStatus){
+ if(devScope?.member!==expected||!devScope.allowed||member!==expected||devJob)return Promise.reject(Error('Developer reference unavailable.'));
+ if(!devWorker){devWorker=new Worker('/soundlab/bru-semantic-worker.js?v=005',{type:'module'});const w=devWorker;
+  w.onmessage=({data:d})=>{if(devWorker!==w||member!==expected)return;const p=devJob;if(d.type==='ready'){devReady=true;return}if(!p)return;if(d.type==='status')p.onStatus(String(d.text).slice(0,160));if(d.type==='progress'&&Number.isFinite(d.progress))p.onStatus('Loading local reference AI '+Math.round(d.progress)+'%…');
+   if(d.type==='answer'&&d.id===p.id){devJob=null;clearTimeout(p.timer);p.resolve(d.result)}
+   if(d.type==='error'){stopDeveloperReference('Local reference ranking failed.')}
+  };w.onerror=()=>stopDeveloperReference('Local reference AI could not start.');
+ }
+ const id=crypto.randomUUID();return new Promise((resolve,reject)=>{devJob={id,resolve,reject,onStatus,timer:setTimeout(()=>stopDeveloperReference('Local reference ranking timed out.'),180000)};devWorker.postMessage({type:'reference',id,question})})
+}
+function showDeveloperAnswer(result){if(!result||typeof result.text!=='string')return false;
+ if(['insufficient','out-of-domain'].includes(result.kind))return false;
+ add('BRU · '+(result.kind==='semantic-reference'?'Local semantic reference':'Verified source'),result.text,'assistant',result.sources?.[0]?.url);return true;
+}
 function clearStored(){try{sessionStorage.removeItem(STORAGE)}catch{}}
 function loadStored(id){try{const x=JSON.parse(sessionStorage.getItem(STORAGE)||'null');if(!x||x.member!==id){clearStored();return null}return {open:x.open===true,messages:Array.isArray(x.messages)?x.messages.slice(-28).filter(m=>m&&typeof m.label==='string'&&typeof m.text==='string'&&m.text.length<=2000&&['user','assistant'].includes(m.role)):[]}}catch{return null}}
 function persist(){if(!member)return;try{sessionStorage.setItem(STORAGE,JSON.stringify({member,open:openState,messages:history.slice(-28)}))}catch{}}
 function unload(msg='Model not loaded. Instant guides are available.'){clearTimeout(loadTimer);loadTimer=0;model?.terminate();model=null;modelReady=false;if(job){const x=job;job=null;clearTimeout(x.timer);x.reject(Error(msg))}if(el('bruCommunityModelStatus')){el('bruCommunityModelStatus').textContent=msg;el('bruCommunityLoad').disabled=false;el('bruCommunityUnload').disabled=true;el('bruCommunityGenerate').checked=false;el('bruCommunityGenerate').disabled=true}}
-function remove(){unload();launcher?.remove();panel?.remove();launcher=panel=log=input=send=stop=null;member=null;history=[];knowledge=[];verifiedAtlas=null;openState=false;clearStored()}
+function remove(){clearDeveloperReference();unload();launcher?.remove();panel?.remove();launcher=panel=log=input=send=stop=null;member=null;history=[];knowledge=[];verifiedAtlas=null;openState=false;clearStored()}
 function renderMessage(m){const d=document.createElement('div');d.className='bru-community-message'+(m.role==='user'?' user':'');const h=document.createElement('strong'),p=document.createElement('p');h.textContent=m.label;p.textContent=m.text;d.append(h,p);if(typeof m.url==='string'&&trustedReference(m.url)){const a=document.createElement('a');a.href=m.url;a.textContent=m.url.startsWith('https://brua1.com/')?'Open page':'Read reference';if(!m.url.startsWith('https://brua1.com/')){a.target='_blank';a.rel='noopener noreferrer'}d.append(a)}log.append(d);while(log.children.length>28)log.firstElementChild.remove();log.scrollTop=log.scrollHeight;return p}
 function add(label,text,role='assistant',url){const m={label:String(label).slice(0,160),text:String(text).slice(0,2000),role,...(url?{url}:{} )};history.push(m);history=history.slice(-28);const p=renderMessage(m);persist();return p}
+
+function navigationReference(q){
+ const n=/\b(?:where|find|browse|open|visit|go to|which page|how (?:do|can) i)\b/i.test(q);
+ const known=[
+  ['site-beta',/\b(?:request|join|access|unlock|apply for|get into)\b.*\b(?:soundlab|beta)\b|\b(?:soundlab|beta)\b.*\b(?:request|access|locked|join|invite)\b/i],
+  ['site-password',/\b(?:forgot|reset|recover|change)\b.*\bpassword\b/i],
+  ['site-account',/\b(?:verify|confirm|confirmation)\b.*\bemail\b|\b(?:join|register|sign up|create an account)\b.*\b(?:community|account)\b/i],
+  ['site-learning',/\b(?:lesson|lessons|tutorial|tutorials|learning center)\b/i],
+  ['site-books',/\b(?:bookstore|books|revised editions|second edition)\b/i],
+  ['site-profile',/\b(?:artist profile|my profile)\b/i],
+  ['site-chat',/\bcommunity chat\b/i],['site-listening',/\blistening room\b/i],
+  ['site-network',/\b(?:music network|artist community)\b/i],['site-services',/\b(?:services|studio rates|mixing rates)\b/i],
+  ['site-store',/\b(?:instrumental store|buy beats|shop)\b/i]
+ ];
+ if(!n)return null;
+ const hit=known.filter(([,re])=>re.test(q));if(hit.length!==1)return null;
+ return knowledge.find(x=>x.id===hit[0][0])||null;
+}
+function exactAudioMath(q){
+ const t=String(q).toLowerCase().replaceAll('♯','#').replaceAll('♭','b'),num=x=>Number(x);
+ let m;
+ const fmt=n=>Number(n.toFixed(4)).toString();
+ const res=text=>({text,url:'https://brua1.com/soundlab'});
+ if(/\bdelay\b.*\b(?:sync|time|ms|millisecond|note)\b|\b(?:dotted|triplet|quarter|eighth|sixteenth|half|whole)\b.*\bdelay\b/.test(t)){
+  const tempos=[...t.matchAll(/\b(\d+(?:\.\d+)?)\s*bpm\b/g)],notes=[...t.matchAll(/\b(?:(dotted|triplet)\s+)?(whole|half|quarter|eighth|sixteenth|thirty.second)(?:[\s-]+note)?(?:[\s-]+(triplet))?\b/g)];
+  if(tempos.length===1&&notes.length===1){const bpm=num(tempos[0][1]),[,prefix,n,suffix]=notes[0];if(bpm<10||bpm>1000)return res('Enter a positive tempo between 10 and 1000 BPM for this calculator.');if(prefix&&suffix)return null;
+   const base={whole:4,half:2,quarter:1,eighth:.5,sixteenth:.25}[n]??.125,ratio=base*(prefix==='dotted'?1.5:prefix==='triplet'||suffix==='triplet'?2/3:1);
+   return res('At '+bpm+' BPM, the '+(prefix?prefix+' ':'')+n+(suffix?' triplet':'')+' note delay is '+fmt(60000/bpm*ratio)+' ms. Quarter note = 60,000 ÷ BPM; multiply by '+fmt(ratio)+'. The result assumes a constant tempo.');
+  }
+ }
+ if(/\b(?:period|cycle duration|time per cycle)\b/.test(t)&&(m=t.match(/\b(\d+(?:\.\d+)?)\s*hz\b/))){const f=num(m[1]);if(f>0&&f<=1000000)return res('At '+f+' Hz, one cycle takes '+fmt(1000/f)+' ms. Period = 1 ÷ frequency in seconds.');}
+ if(/\b(?:frequency|hz|hertz)\b/.test(t)&&(m=t.match(/\b([a-g])([#b]?)([0-8])\b/))){const noteMatches=[...t.matchAll(/\b([a-g])([#b]?)([0-8])\b/g)];const ref=t.match(/\ba4\s*(?:=|at|is|reference(?: of)?)\s*(\d+(?:\.\d+)?)\s*hz\b/);if(noteMatches.length>1&&!(noteMatches.length===2&&ref))return null;
+  const pitch=noteMatches.find(x=>!ref||x.index!==ref.index)||m;const a4=ref?num(ref[1]):440;if(a4<300||a4>500)return res('Choose an A4 reference from 300–500 Hz for this calculator.');const n=({c:0,d:2,e:4,f:5,g:7,a:9,b:11}[pitch[1]])+(pitch[2]==='#'?1:pitch[2]==='b'?-1:0)+12*(Number(pitch[3])+1);
+  return res(pitch[1].toUpperCase()+pitch[2]+pitch[3]+' = '+fmt(a4*2**((n-69)/12))+' Hz at A4 = '+a4+' Hz in 12-tone equal temperament.');
+ }
+ if(/\b(?:compressor|compression|gain reduction)\b/.test(t)){const input=t.match(/\binput(?: level)?\s*(?:is|at|=|of)?\s*(-?\d+(?:\.\d+)?)\s*db(?:fs)?\b/),threshold=t.match(/\bthreshold\s*(?:is|at|=|of)?\s*(-?\d+(?:\.\d+)?)\s*db(?:fs)?\b/),ratio=t.match(/\bratio\s*(?:is|at|=|of)?\s*(\d+(?:\.\d+)?)\s*:\s*1\b/);if(input&&threshold&&ratio){const i=num(input[1]),h=num(threshold[1]),r=num(ratio[1]);if(r>=1&&r<=100&&Math.abs(i)<=120&&Math.abs(h)<=120){const above=Math.max(0,i-h),reduction=above-above/r;return res('Ideal static output: '+fmt(i-reduction)+' dB; gain reduction: '+fmt(reduction)+' dB. This is a hard-knee steady-state estimate without makeup gain; real attack, release and knee change momentary gain reduction.');}}}
+ return null;
+}
+
 function refs(q){const words=q.trim();const selected=knowledgeSearch(words,3);return selected}
 function sources(list){if(!list.length){add('BRU · Local knowledge','I could not find a relevant website or music guide. Try a more specific question.');return}for(const ref of list.slice(0,2))add('BRU · Source: '+ref.title,ref.excerpt,'assistant',ref.url)}
 function enableModel(){if(model||!member)return;try{model=new Worker('/soundlab/bru-local-model.js?v=095',{type:'module'});const current=model;el('bruCommunityLoad').disabled=true;el('bruCommunityUnload').disabled=false;el('bruCommunityModelStatus').textContent='Loading the local model; this may download several hundred MB.';model.onmessage=e=>{if(model!==current)return;const d=e.data||{};const status=el('bruCommunityModelStatus');if(d.type==='progress'){status.textContent='Downloading local model'+(Number.isFinite(d.progress)?' '+Math.round(d.progress)+'%':'')+'…';return}if(d.type==='ready'){clearTimeout(loadTimer);modelReady=true;el('bruCommunityGenerate').disabled=false;el('bruCommunityGenerate').checked=true;status.textContent='Local model ready.';return}if(d.type==='status'){status.textContent=String(d.text).slice(0,160);return}if(d.type==='answer'&&job&&d.id===job.id){const req=job;job=null;clearTimeout(req.timer);status.textContent='Local model ready.';req.resolve(String(d.answer).slice(0,1600));return}if(d.type==='error'){if(job&&d.id===job.id){const req=job;job=null;clearTimeout(req.timer);req.reject(Error('Local generation failed.'))}else unload('Local model could not load. Instant reference answers still work.')}};model.onerror=()=>unload('Local model connection failed. Instant reference answers still work.');loadTimer=setTimeout(()=>unload('Local model load timed out.'),300000);model.postMessage({type:'load'})}catch{unload('This browser could not start the local model.')}}
@@ -203,15 +353,27 @@ function mount(id,stored){
  const examples=page==='/learning-center'||page.startsWith('/lesson-')?['Where do I find lessons?','What is a Dorian mode?']:['How do I request SoundLab beta access?','Where are the FL Studio lessons?','How do I mix rap vocals?'];
  for(const q of examples){const b=document.createElement('button');b.type='button';b.textContent=q;b.onclick=()=>{input.value=q;el('bruCommunityForm').requestSubmit()};el('bruCommunityExamples').append(b)}
  launcher.onclick=()=>toggle(true);el('bruCommunityClose').onclick=()=>toggle(false);panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();toggle(false)}});
- let generation=0;el('bruCommunityForm').onsubmit=async e=>{e.preventDefault();if(send.disabled||!member)return;const q=input.value.trim().slice(0,300);if(!q)return;input.value='';const previous=history.filter(x=>x.role==='user').at(-1)?.text||'';add('You',q,'user');if(unsupportedCapability(q)||outOfDomain(q)){add('BRU · Scope','I can explain music and the website, but cannot access private information or perform external account actions.');return}const exact=atlasRefs(q,previous);if(exact.length){sources(exact);return}const list=refs(q);
+ let generation=0;el('bruCommunityForm').onsubmit=async e=>{e.preventDefault();if(send.disabled||!member)return;const q=input.value.trim().slice(0,300);if(!q)return;input.value='';const previous=history.filter(x=>x.role==='user').at(-1)?.text||'';add('You',q,'user');if(unsupportedCapability(q)||outOfDomain(q)){add('BRU · Scope','I can explain music and the website, but cannot access private information or perform external account actions.');return}if(/^(?:(?:please|can you|could you|would you)\s+)*(?:set|adjust|change|enable|disable|mute|solo|pan|split|trim|chop|copy|paste|move|import|record|analy[sz]e|apply|open)\b/i.test(q)&&/\b(?:track\s*\d+|stem\s*\d+|clip\s*\d+|stereo mix|smart mix engineer|master fader|mixer fader|all stems)\b/i.test(q)){add('BRU · Studio controls','Open SoundLab to work on your loaded project. This website chat provides guidance and does not change audio or mixer settings.','assistant','https://brua1.com/soundlab');return}const navigation=navigationReference(q);if(navigation){sources([navigation]);return}const audioMath=exactAudioMath(q);if(audioMath){add('BRU · Verified audio calculator',audioMath.text,'assistant',audioMath.url);return}const calculation=exactCommunityTheory(q);if(calculation){add('BRU · Verified theory calculator',calculation.text,'assistant',calculation.sources?.[0]?.url);return}
+  // Do not change the regular member path. Access to this stronger source corpus
+  // is established only by the SoundLab server's existing developer-only gate.
+  const expected=member,ticket=++generation;send.disabled=true;stop.disabled=false;
+  try{
+   const dev=await developerReference(expected);
+   if(ticket!==generation||member!==expected)return;
+   if(dev){const defer=Symbol('semantic');try{const result=await dev.lookup(q,()=>{throw defer},{threshold:.25});if(ticket!==generation||member!==expected)return;if(showDeveloperAnswer(result))return}
+    catch(err){if(err===defer&&el('bruCommunityDevSemantic')?.checked){let pending=add('BRU · Local semantic model','Checking verified music and website references locally…');try{const result=await developerSemantic(q,expected,t=>{if(ticket===generation&&member===expected)pending.textContent=t});if(ticket!==generation||member!==expected)return;pending.parentElement.remove();if(history.at(-1)?.label==='BRU · Local semantic model')history.pop();if(showDeveloperAnswer(result))return}catch{if(ticket!==generation||member!==expected)return;pending.textContent='Local reference ranking unavailable. Using the existing guide.';if(history.at(-1)?.label==='BRU · Local semantic model')history.at(-1).text=pending.textContent;persist()}}}
+   }
+  }finally{if(ticket===generation&&member===expected&&send){send.disabled=false;stop.disabled=true}}
+  if(ticket!==generation||member!==expected)return;
+  const exact=atlasRefs(q,previous);if(exact.length){sources(exact);return}const list=refs(q);
   if(!modelReady||!el('bruCommunityGenerate').checked||!list.length){sources(list);return}
   const id=++generation;send.disabled=true;stop.disabled=false;let pending=add('BRU · Local model','Generating locally…');
   try{const messages=groundedMessages({question:q,instructions:'You are BRU, BruA1 community music and website education assistant. Use the references. Do not claim to make account changes or diagnose health conditions.',sources:list,quick:true,lowMemory:true});const answer=await generate(messages);if(id!==generation||!member)return;const guard=answerCheck(q,list,answer);const value=guard.checked&&!guard.pass?'The local model did not pass its targeted check. See the source below.':answer+'\n\nGenerated locally; '+(guard.checked?'targeted check passed.':'not independently fact-checked.');pending.textContent=value;if(history.at(-1)?.label==='BRU · Local model')history.at(-1).text=value;persist();sources(list)}
   catch{if(id!==generation||!member)return;pending.textContent='Model could not finish. See the reference answer.';if(history.at(-1)?.label==='BRU · Local model')history.at(-1).text=pending.textContent;persist();sources(list)}
   finally{if(id===generation&&send){send.disabled=false;stop.disabled=true}}
  };
- stop.onclick=()=>{generation++;unload('Generation stopped.');send.disabled=false;stop.disabled=true;if(history.at(-1)?.label==='BRU · Local model'){history.at(-1).text='Generation stopped.';log.lastElementChild.querySelector('p').textContent='Generation stopped.';persist()}};
- el('bruCommunityClear').onclick=()=>{generation++;unload();send.disabled=false;stop.disabled=true;history=[];log.replaceChildren();add('BRU · Local knowledge','Ready for your next question.');input.focus()};
+ stop.onclick=()=>{generation++;stopDeveloperReference();unload('Generation stopped.');send.disabled=false;stop.disabled=true;if(history.at(-1)?.label==='BRU · Local model'){history.at(-1).text='Generation stopped.';log.lastElementChild.querySelector('p').textContent='Generation stopped.';persist()}};
+ el('bruCommunityClear').onclick=()=>{generation++;stopDeveloperReference();unload();send.disabled=false;stop.disabled=true;history=[];log.replaceChildren();add('BRU · Local knowledge','Ready for your next question.');input.focus()};
  el('bruCommunityLoad').onclick=enableModel;el('bruCommunityUnload').onclick=()=>unload();toggle(openState)
 }
 async function verify(force=false){
