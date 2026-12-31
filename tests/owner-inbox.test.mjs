@@ -68,3 +68,9 @@ test("a real receipt updates only its Bruno command and cannot mark another reci
  assert.equal(rows.worker_boss.delivery,"saved_only");assert.equal(rows.worker_boss.result,null);
  db.close();
 });
+
+test("beta approval route rejects unsigned requests before storage access",async()=>{
+ const db={prepare(){assert.fail("Unauthenticated beta request reached storage")}};
+ const env={NETWORK_DB:db};
+ for(const method of ["GET","POST"]){const r=await route(new Request(O+"/api/soundlab-beta",{method,headers:{Origin:O,"Content-Type":"application/json"},...(method==="POST"?{body:"{}"}:{})}),env);assert.equal(r.status,403)}
+});
