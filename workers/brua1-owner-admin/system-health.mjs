@@ -38,6 +38,37 @@ async function cooHealth(db,now){
   return {state:now-row.observed_at>900?'stale_snapshot':'snapshot',observedAt:row.observed_at,receivedAt:row.received_at,workers:data.workers};
  }catch{return {state:'unavailable'}}
 }
+// Validates the private expense snapshot and computes cents, not bank-reconciled tax totals.
+const expenseId=x=>typeof x==="string"&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(x);
+const expenseDate=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+const expenseMoney=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e9;
+export function validateExpenseReport(row,now){
+ if(!row||!Number.isSafeInteger(row.observed_at)||row.observed_at<1||row.observed_at>now+60||typeof row.payload!=="string"||row.payload.length>40000)return null;
+ try{
+ const p=JSON.parse(row.payload);
+ if(!p||p.currency!=="USD"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(p.receiptMonth)||p.receiptMonth!==row.report_month||!Array.isArray(p.subscriptions)||!Array.isArray(p.charges)||p.subscriptions.length>70||p.charges.length>200||!clean(p.notes,500))return null;
+ const ids=new Set(),subs=[];
+ for(const r of p.subscriptions){
+  if(!r||!expenseId(r.id)||ids.has(r.id)||!clean(r.vendor,100)||!clean(r.purpose,100)||!["monthly","annual","unknown"].includes(r.cycle)||!["receipt","ledger","pending"].includes(r.confidence)||!(r.chargeCents===null||expenseMoney(r.chargeCents))||!(r.nextRenewal===null||expenseDate(r.nextRenewal))||!(r.lastCharge===null||expenseDate(r.lastCharge))||!clean(r.note,300))return null;
+  ids.add(r.id);const monthlyCents=r.chargeCents===null||r.cycle==="unknown"?null:r.cycle==="annual"?r.chargeCents/12:r.chargeCents;
+  subs.push({id:r.id,vendor:r.vendor,purpose:r.purpose,cycle:r.cycle,chargeCents:r.chargeCents,nextRenewal:r.nextRenewal,lastCharge:r.lastCharge,confidence:r.confidence,note:r.note,monthlyCents:monthlyCents===null?null:Math.round(monthlyCents)});
+ }
+ ids.clear();const charges=[];
+ for(const r of p.charges){
+  if(!r||!expenseId(r.id)||ids.has(r.id)||!clean(r.vendor,100)||!expenseDate(r.date)||r.date.slice(0,7)!==p.receiptMonth||!expenseMoney(r.amountCents)||!["subscription","other"].includes(r.kind)||!clean(r.note,180))return null;
+  ids.add(r.id);charges.push({id:r.id,vendor:r.vendor,date:r.date,amountCents:r.amountCents,kind:r.kind,note:r.note});
+ }
+ const monthly=p.subscriptions.filter(x=>x.confidence!=="pending"&&x.chargeCents!==null&&x.cycle!=="unknown").reduce((n,x)=>n+x.chargeCents/(x.cycle==="annual"?12:1),0);
+ const pending=p.subscriptions.filter(x=>x.confidence==="pending"&&x.chargeCents!==null&&x.cycle!=="unknown").reduce((n,x)=>n+x.chargeCents/(x.cycle==="annual"?12:1),0);
+ return {observedAt:row.observed_at,receiptMonth:p.receiptMonth,subscriptions:subs,charges,monthlyCents:Math.round(monthly),pendingRecurringCents:Math.round(pending),planningMonthlyCents:Math.round(monthly+pending),receiptTotalCents:charges.reduce((n,r)=>n+r.amountCents,0),notes:p.notes};
+ }catch{return null;}
+}
+async function expenseReport(db,now){
+ if(!await table(db,"os_expense_reports"))return null;
+ const row=await db.prepare("SELECT report_month,observed_at,payload FROM os_expense_reports ORDER BY report_month DESC LIMIT 1").bind().first();
+ return validateExpenseReport(row,now);
+}
+
 export async function systemHealth(request,env,now=Math.floor(Date.now()/1000)){
  if(request.method!=='GET')return reply(405,{error:'Read-only status'});
  if(new URL(request.url).search||request.headers.get('Sec-Fetch-Site')==='cross-site')return reply(403,{error:'Request not allowed'});
@@ -58,6 +89,6 @@ export async function systemHealth(request,env,now=Math.floor(Date.now()/1000)){
     try{const data=validateSnapshot(r.source,JSON.parse(r.payload));if(data)snapshots[r.source]={state:now-r.observed_at>3600?'stale_snapshot':'snapshot',observedAt:r.observed_at,...data};}catch{}
    }
   }
-  return reply(200,{readAt:now,commandCounts,pendingApprovals:pending.n,runtimeSchema:runtime,lastRun:last?.lastRun??null,recordedRuns:last?.attempts??0,snapshots,cooEngine:await cooHealth(db,now),providerReports:await providerAnalytics(db,now).catch(()=>({})),scope:'Recorded database state; not a runner heartbeat, external uptime check or real-time provider report.'});
+  return reply(200,{readAt:now,commandCounts,pendingApprovals:pending.n,runtimeSchema:runtime,lastRun:last?.lastRun??null,recordedRuns:last?.attempts??0,snapshots,cooEngine:await cooHealth(db,now),providerReports:await providerAnalytics(db,now).catch(()=>({})),expenseReport:await expenseReport(db,now).catch(()=>null),scope:'Recorded database state; not a runner heartbeat, external uptime check or real-time provider report.'});
  }catch{return reply(503,{error:'System status unavailable'});}
 }
