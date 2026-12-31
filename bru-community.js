@@ -65,7 +65,7 @@ function pageResult(p,detail=null){
 }
 function dawSearch(question,limit=3){
  const q=norm(question),matches=productPatterns.filter(([_,r])=>r.test(question)).map(([id])=>id);if(!matches.length)return [];
- const terms=new Set(tokens(q));let out=[];
+ const terms=new Set(tokens(q));const out=[];
  for(const family of matches){const rows=dawGuides.filter(x=>x.daw===family);const ranked=rows.map(g=>({g,score:tokens(g.tags).filter(w=>terms.has(w)).length*3+tokens(g.title).filter(w=>terms.has(w)&&!tokens(g.product).includes(w)).length*2})).sort((a,b)=>b.score-a.score);
  if(ranked[0]?.score>0){out.push(...ranked.filter(x=>x.score>0).slice(0,matches.length>1?1:limit).map(x=>x.g));}
  else if(rows.length){const g=rows[0];out.push({...g,excerpt:'I have not yet verified the exact control or operation you asked about in '+g.product+'. '+g.excerpt+' Search the linked official documentation for your version; do not assume controls from another DAW work here.'})}
@@ -82,7 +82,7 @@ function atlasSearch(question,limit=3){
    const precise=knownControls.filter(c=>has(q,norm(c.label))).sort((a,b)=>b.label.length-a.label.length);if(precise.length)return [controlResult(precise[0])];
    if(/sidechain.*(?:threshold|ratio|attack|release)|(?:threshold|ratio|attack|release).*sidechain/.test(q)){const found=knownControls.find(c=>c.label.startsWith('Sidechain compressor')&&has(q,norm(c.label.split(' ').at(-1))));if(found)return [controlResult(found)];}
    const relevant=effects.filter(e=>has(q,e.query)||e.tag==='eq'&&/\beq\b/.test(q)).sort((a,b)=>b.query.length-a.query.length);
-   if(relevant.length){let e=relevant[0];const field=e.fields.filter(f=>has(q,norm(f.label.replace(/^\d+\s*·\s*/,'')))||(/band/i.test(f.label)&&has(q,norm(f.label.replace(/\bband\s+/i,''))))).sort((a,b)=>b.label.length-a.label.length)[0];return [effectResult(e,field)];}
+   if(relevant.length){const e=relevant[0];const field=e.fields.filter(f=>has(q,norm(f.label.replace(/^\d+\s*·\s*/,'')))||(/band/i.test(f.label)&&has(q,norm(f.label.replace(/\bband\s+/i,''))))).sort((a,b)=>b.label.length-a.label.length)[0];return [effectResult(e,field)];}
    const rows=controlEntries.map(c=>({c,p:norm(c.label)})).filter(({p})=>p.length>=5&&has(q,p)).sort((a,b)=>b.p.length-a.p.length);
    if(rows.length)return [controlResult(rows[0].c)];
  }
@@ -99,14 +99,6 @@ function atlasSearch(question,limit=3){
 function atlasStats(){
  return {pages:siteAtlas.pages.length,websiteControls:siteAtlas.pages.reduce((n,p)=>n+p.controls.length,0),navigation:siteAtlas.pages.reduce((n,p)=>n+p.navigation.length,0),soundLabControls:controlEntries.length,effects:effects.length,parameters:effects.reduce((n,e)=>n+e.fields.length,0),daWs:new Set(dawGuides.map(g=>g.daw)).size,externalGuides:dawGuides.length,theoryGuides:advancedTheory.length};
 }
-function browseAtlas(query=''){
- const q=norm(query), terms=tokens(q);
- const rows=[...siteAtlas.pages.map(p=>pageResult(p)),...siteAtlas.pages.flatMap(p=>p.controls.map(c=>pageResult(p,c))),...controlEntries.map(controlResult),...effects.flatMap(e=>[effectResult(e),...e.fields.map(f=>effectResult(e,f))]),...dawGuides,...advancedTheory];
- if(!q)return [...siteAtlas.pages.map(p=>pageResult(p)),...effects.map(e=>effectResult(e)),...dawGuides.filter((v,i,a)=>a.findIndex(x=>x.daw===v.daw)===i),...advancedTheory];
- const matches=rows.map(x=>({x,score:(has(norm(x.title),q)?30:0)+terms.filter(t=>norm(x.title).includes(t)).length*5+terms.filter(t=>norm(x.excerpt).includes(t)).length})).filter(o=>o.score>0).sort((a,b)=>b.score-a.score);
- return matches.slice(0,80).map(x=>x.x);
-}
-
 function resolve(question,previous=''){
  if(outOfDomain(question)||unsupportedCapability(question))return [];
  if(/\bwhere\b.*\b(?:lessons?|tutorials?|books?|bookstore)\b|\b(?:find|browse|open)\b.*\b(?:lessons?|tutorials?|bookstore)\b/i.test(question))return [];
