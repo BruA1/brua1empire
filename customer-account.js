@@ -44,7 +44,7 @@
  const mediaRoot="/api/listening-room",idPattern=/^[A-Za-z0-9_-]{1,100}$/;
  let artistMedia=null, artistMediaRead=0, mediaBusy=false, photoRevision=0;
  function mediaError(status){return ({401:"Your session expired. Sign in again to continue.",403:"Your account can’t make that change right now.",404:"This file is no longer available.",409:"The change conflicts with an existing file or limit. Reload your profile to check.",413:"That file is too large.",415:"That file format isn’t supported.",422:"Check your track details or file, then try again.",429:"Too many requests. Wait a few minutes before trying again.",503:"Photo and music uploads are unavailable right now."})[status]||"The media request couldn’t finish. Try again.";}
- async function mediaCall(path,{method="GET",body,headers={}}={}){const r=await fetch(mediaRoot+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers:method==="GET"?headers:{"X-BruA1-Action":"1","X-BruA1-Request":"1",...headers},...(body===undefined?{}:{body})});if(!r.ok){const err=Error(mediaError(r.status));err.http=r.status;throw err;}return method==="GET"?r.json():null;}
+ async function mediaCall(path,{method="GET",body,headers={}}={}){const r=await fetch(mediaRoot+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers:method==="GET"?headers:{"X-BruA1-Action":"1","X-BruA1-Request":"1",...headers},...(body===undefined?{}:{body})});if(!r.ok){let message=mediaError(r.status);if(path==="/me/photo"){try{const x=await r.json();const safe=new Set(["Choose a valid JPEG, PNG, or WebP image.","This file is too large.","Choose a file first.","The first upload pilot has reached its artist limit.","Upload limit reached for today.","This item changed. Try again.","The Listening Room is temporarily unavailable.","Not found."]);if(safe.has(x.error))message=x.error==="Not found."?"Save your artist profile first, then try again.":x.error;}catch{}}const err=Error(message);err.http=r.status;throw err;}return method==="GET"?r.json():null;}
  const artistNode=(tag,msg,cls)=>{const e=document.createElement(tag);if(msg!=null)e.textContent=msg;if(cls)e.className=cls;return e;};
  function syncArtistMediaEditor(){const open=!!artistMedia?.artist&&!d("artist-form").hidden;d("artist-media-editor").hidden=!open;d("artist-add-track").setAttribute("aria-expanded",String(open));}
  function renderArtistMedia(){
@@ -93,10 +93,33 @@
   if(f.size>maxMB*1024*1024)throw Error("Choose a file up to "+maxMB+" MB.");
   return {body:f.slice(0,f.size,mime),type:mime};
  }
- const imageTypes={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp"},audioTypes={mp3:"audio/mpeg",wav:"audio/wav"};
+ // Normalize camera photos to a small, safe, oriented raster image before upload.
+ // The server still enforces its existing 3 MB limit and validates image bytes.
+ async function profilePhoto(input){
+  const file=input.files?.[0];if(!file||!file.size)throw Error("Choose a nonempty photo.");
+  if(file.size>25*1024*1024)throw Error("Choose a photo up to 25 MB.");
+  const ext=file.name.split(".").pop().toLowerCase(),allowed=/^(jpe?g|png|webp|heic|heif|avif|gif|bmp)$/;
+  if(!allowed.test(ext)&&!/^image\/(jpeg|png|webp|heic|heif|avif|gif|bmp)$/.test(file.type))throw Error("Choose a camera photo or a JPEG, PNG, or WebP image.");
+  let image,objectUrl;
+  try{
+   if(typeof createImageBitmap==="function"){try{image=await createImageBitmap(file,{imageOrientation:"from-image"});}catch{}}
+   if(!image){objectUrl=URL.createObjectURL(file);image=new Image();await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=objectUrl;});}
+   const w=image.width||image.naturalWidth,h=image.height||image.naturalHeight;
+   if(!Number.isFinite(w)||!Number.isFinite(h)||w<1||h<1)throw Error("Photo could not be read.");
+   const scale=Math.min(1,1024/Math.max(w,h)),canvas=document.createElement("canvas");
+   canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+   const ctx=canvas.getContext("2d");if(!ctx)throw Error("Photo could not be prepared.");
+   ctx.fillStyle="#ffffff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+   let body;
+   for(const quality of [0.9,0.75,0.6]){body=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));if(body?.size&&body.type==="image/jpeg"&&body.size<=3*1024*1024)return {body,type:"image/jpeg"};}
+   throw Error("Photo could not be prepared.");
+  }catch{throw Error("This photo could not be opened. Try saving it as JPEG or PNG, then upload it again.");}
+  finally{image?.close?.();if(objectUrl)URL.revokeObjectURL(objectUrl);}
+ }
+ const audioTypes={mp3:"audio/mpeg",wav:"audio/wav"};
  d("artist-owner-photo").addEventListener("load",()=>{const photo=d("artist-owner-photo");if(!artistMedia?.artist?.hasPhoto)return;photo.hidden=false;d("artist-owner-initials").hidden=true;});
  d("artist-owner-photo").addEventListener("error",()=>{d("artist-owner-photo").hidden=true;d("artist-owner-initials").hidden=false;});
- d("artist-photo-form").addEventListener("submit",async e=>{e.preventDefault();if(!e.target.reportValidity())return;await changeArtistMedia(d("artist-photo-save"),"Uploading photo…","Profile photo uploaded.",async()=>{const file=artistFile(d("artist-photo-file"),imageTypes,3);await mediaCall("/me/photo",{method:"PUT",body:file.body,headers:{"Content-Type":file.type}});photoRevision=Date.now();e.target.reset();});});
+ d("artist-photo-form").addEventListener("submit",async e=>{e.preventDefault();if(!e.target.reportValidity())return;await changeArtistMedia(d("artist-photo-save"),"Uploading photo…","Profile photo uploaded.",async()=>{const file=await profilePhoto(d("artist-photo-file"));await mediaCall("/me/photo",{method:"PUT",body:file.body,headers:{"Content-Type":file.type}});photoRevision=Date.now();e.target.reset();});});
  d("artist-track-form").addEventListener("submit",async e=>{e.preventDefault();if(!e.target.reportValidity())return;await changeArtistMedia(d("artist-track-save"),"Uploading track…","Track uploaded.",async()=>{const name=d("artist-track-title").value.trim(),genre=d("artist-track-genre").value.trim();if(!name||!genre||!d("artist-track-rights").checked)throw Error("Add a title and genre and confirm permission to share.");const file=artistFile(d("artist-track-file"),audioTypes,20);await mediaCall("/tracks",{method:"POST",body:file.body,headers:{"Content-Type":file.type,"X-BruA1-Title":encodeURIComponent(name),"X-BruA1-Genre":encodeURIComponent(genre),"X-BruA1-Rights":"yes"}});e.target.reset();});});
  d("artist-media-sharing-form").addEventListener("submit",async e=>{e.preventDefault();await changeArtistMedia(d("artist-media-sharing-save"),"Saving sharing…","Media sharing saved.",()=>mediaCall("/me/sharing",{method:"PUT",body:JSON.stringify({shared:d("artist-media-share").checked}),headers:{"Content-Type":"application/json"}}));});
  function fillArtistEditor(){const p=artistState?.profile;d("artist-name").value=p?.name??artistState?.defaultName??"";d("artist-genre").value=p?.genre??"";d("artist-bio").value=p?.bio??"";d("artist-sharing").hidden=!config?.publicArtistDirectory;d("artist-visible").checked=!!p?.visible;}
